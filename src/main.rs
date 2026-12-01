@@ -31,7 +31,7 @@ enum Cmd {
     },
     /// Report an AI agent's state for the current pane (use from agent hooks).
     Notify {
-        #[arg(long, value_parser = ["ask", "idle", "busy", "done", "stop", "waiting"])]
+        #[arg(long, value_parser = ["ask", "idle", "busy", "done", "stop", "waiting", "off"])]
         state: String,
         /// Pane id (defaults to $RGVATERM_PANE).
         #[arg(long)]
@@ -47,6 +47,16 @@ enum Cmd {
         name: Option<String>,
         /// Command to run instead of your shell.
         command: Option<String>,
+    },
+    /// Move focus from the current pane (for editor integrations such as smart-splits.nvim).
+    /// Prints the focused pane id afterwards, plus ` zoomed` when its window is zoomed.
+    Focus {
+        /// left, right, up, down or last; omit to only print the focused pane.
+        #[arg(value_parser = ["left", "right", "up", "down", "last"])]
+        dir: Option<String>,
+        /// Pane id (defaults to $RGVATERM_PANE).
+        #[arg(long)]
+        pane: Option<u64>,
     },
     /// List sessions.
     Ls,
@@ -101,6 +111,11 @@ fn capture(cols: u16, rows: u16, session: Option<String>, send: Vec<String>, wai
         if let Some(k) = item.strip_prefix("key:") {
             let key = server::keys::parse_key(k).ok_or_else(|| anyhow::anyhow!("bad key {k}"))?;
             protocol::send(&mut s, &ClientMsg::Key(key))?;
+        } else if let Some(spec) = item.strip_prefix("scroll:") {
+            // scroll:N or scroll:N@col,row (N > 0 = up into history)
+            let (n, at) = spec.split_once('@').unwrap_or((spec, "5,3"));
+            let (c, r) = at.split_once(',').unwrap_or(("5", "3"));
+            protocol::send(&mut s, &ClientMsg::Scroll { col: c.parse()?, row: r.parse()?, lines: n.parse()? })?;
         } else if let Some(ms) = item.strip_prefix("sleep:") {
             std::thread::sleep(std::time::Duration::from_millis(ms.parse()?));
         } else {
@@ -139,6 +154,10 @@ fn main() -> anyhow::Result<()> {
                 // Not inside rgvaterm: silently succeed so agent hooks never fail.
                 return Ok(());
             };
+            if state == "off" {
+                let _ = oneshot(ClientMsg::NotifyOff { pane });
+                return Ok(());
+            }
             let state = match state.as_str() {
                 "ask" | "waiting" => AgentState::Ask,
                 "busy" => AgentState::Busy,
@@ -153,6 +172,19 @@ fn main() -> anyhow::Result<()> {
             oneshot(ClientMsg::NewWindow { pane, cwd, name, command })
                 .map_err(|_| anyhow::anyhow!("no server running"))?;
             Ok(())
+        }
+        Some(Cmd::Focus { dir, pane }) => {
+            let pane = pane
+                .or_else(|| std::env::var("RGVATERM_PANE").ok().and_then(|p| p.parse().ok()))
+                .ok_or_else(|| anyhow::anyhow!("not inside rgvaterm (no $RGVATERM_PANE)"))?;
+            match oneshot(ClientMsg::Focus { pane, dir }) {
+                Ok(Some(ServerMsg::Focused { pane, zoomed })) => {
+                    println!("{pane}{}", if zoomed { " zoomed" } else { "" });
+                    Ok(())
+                }
+                Ok(_) => anyhow::bail!("unknown pane"),
+                Err(_) => anyhow::bail!("no server running"),
+            }
         }
         Some(Cmd::Ls) => {
             match oneshot(ClientMsg::ListSessions) {

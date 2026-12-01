@@ -48,8 +48,19 @@ After that, open **rgvaterm** from Spotlight, Launchpad or the Dock.
   - `titlebar = "transparent"` makes the title bar share that blurred background.
   - `titlebar = "hidden"` removes the title bar; you can drag the window by its background.
   - Only the default background is translucent. Text, the cursor and colored cells stay opaque.
+  - `<prefix> r` applies window settings live: opacity, blur, font, padding and Option-as-Alt. Changing `titlebar` needs a new window.
 
 After rebuilding the app, run `rgvaterm kill-server` once so the new build takes over. Your layout is saved and restored.
+
+## Fonts and icons
+
+Set `[font] path` (plus `bold_path` / `italic_path`) to a `.ttf`/`.otf`, or `file.ttc#N` for a collection. When a character is missing from your font, rgvaterm looks in this order:
+
+1. `[font] fallback` fonts
+2. Symbols Nerd Font Mono, for prompt and editor icons (`brew install --cask font-symbols-only-nerd-font`)
+3. whatever installed font macOS (CoreText) picks for that character, as Ghostty does
+
+Color emoji aren't rendered yet.
 
 ## Keys
 
@@ -75,9 +86,19 @@ The default prefix is `C-a` (set `keys.prefix`). Press `<prefix> ?` to see every
 `C-u`/`C-d`/`C-b`/`C-f`, `v` (char), `V` (line), and `C-v` (block) to select, `y` to yank to the clipboard,
 `Y` to yank the line, `/` and `?` to search with a regex, `n`/`N` to repeat the search, and `q`/`Esc` to exit.
 
+**Mouse wheel / trackpad** scrolls the pane under the pointer:
+- In a shell, it scrolls history, and typing jumps back to the bottom.
+- Apps that ask for the mouse (nvim with `mouse=a`, lazygit) get real wheel events.
+- Other full-screen apps (`less`, `man`) get arrow keys.
+- In copy mode, the copy cursor moves with the scroll.
+- `scroll_lines` sets the lines per wheel notch (default 3); trackpads scroll smoothly.
+- Clicking does nothing (keyboard-first).
+
 **Pickers** (`s`, `w`, `a`): `j`/`k` to move, `Enter` to jump, `1`-`9` to jump directly, `x` to kill, `q`/`Esc` to close.
 
-**GUI keys**: `Cmd-v` pastes, `Cmd-=` / `Cmd--` / `Cmd-0` change the font size, `Cmd-n` opens a new window, and `Cmd-q` quits (this detaches; nothing is killed).
+**GUI keys**: `Cmd-v` pastes, `Cmd-=` / `Cmd--` / `Cmd-0` change the font size, `Cmd-n` opens a new window, and `Cmd-q` quits (this detaches; nothing is killed), and `Cmd-Ctrl-f` toggles fullscreen.
+
+**Text editing** (defaults in `[keys.global]`, like Ghostty): `Cmd-Left` / `Cmd-Right` jump to the start / end of the line (`C-a` / `C-e`), and `Option-Left` / `Option-Right` move by word (`\eb` / `\ef`, either Option key). Override them, or remove one with `"M-Left" = "none"`. `D-` means Cmd in key specs.
 
 ## AI agent tracking
 
@@ -87,6 +108,7 @@ Each pane exports `RGVATERM_PANE` and `RGVATERM_BIN`. Agents report their state 
 rgvaterm notify --state ask    # waiting for input: plays sound_ask and shows "?"
 rgvaterm notify --state idle   # finished: plays sound_done and shows "✓" until you look at it
 rgvaterm notify --state busy   # working: shows "●"
+rgvaterm notify --state off    # agent exited: clear the marker
 ```
 
 The markers appear in several places:
@@ -109,7 +131,25 @@ Add this to `~/.claude/settings.json`:
     "Notification":     [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state ask" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state idle" }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state busy" }] }],
-    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state busy" }] }]
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state busy" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state off" }] }]
+  }
+}
+```
+
+### GitHub Copilot CLI
+
+Save this as `~/.copilot/hooks/rgvaterm.json` (or `$COPILOT_HOME/hooks/`):
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "notification":        [{ "type": "command", "matcher": "permission_prompt|elicitation_dialog", "bash": "${RGVATERM_BIN:-true} notify --state ask", "timeoutSec": 5 }],
+    "agentStop":           [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state idle", "timeoutSec": 5 }],
+    "userPromptSubmitted": [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state busy", "timeoutSec": 5 }],
+    "postToolUse":         [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state busy", "timeoutSec": 5 }],
+    "sessionEnd":          [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state off", "timeoutSec": 5 }]
   }
 }
 ```
@@ -133,7 +173,7 @@ Bind these in `[keys.bindings]` (after the prefix) or `[keys.global]` (no prefix
 | `command:NAME` | runs `[commands.NAME]`: asks for each of `prompts`, then runs `run` with `{1}`, `{2}`, `{pane_cwd}`, `{session}` and `{window}` (all shell-quoted) |
 | `run:CMD` | runs a shell command in the background, in the focused pane's directory |
 | `send-keys:BYTES` | sends bytes to the pane (`\e`, `\x1b`, `\r`, `\n`, `\t`), e.g. `"S-Enter" = "send-keys:\\e[13;2u"` |
-| `navigate-left/right/up/down/last` | the vim-tmux-navigator behavior: moves focus, or passes the key through when vim/nvim/fzf is in the foreground |
+| `navigate-left/right/up/down/last` | the vim-tmux-navigator behavior: moves focus, or passes the key through when vim/nvim/fzf is in the foreground (the editor moves to rgvaterm with `rgvaterm focus left` etc. at its own edge; see `rgvaterm focus --help`) |
 | `move-pane-left/right/up/down` | moves the pane to a full-height or full-width edge (`tmux move-pane -f`) |
 | `focus-*`, `split-right/down`, `resize-*`, `zoom`, `equalize`, `last-pane`, `kill-pane` | panes |
 | `new-window`, `next/prev/last-window`, `select-window-N`, `rename-window`, `kill-window` | windows |

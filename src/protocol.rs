@@ -65,6 +65,13 @@ pub enum ClientMsg {
     KillServer,
     /// From `rgvaterm new-window` (e.g. inside a custom command).
     NewWindow { pane: Option<u64>, cwd: Option<String>, name: Option<String>, command: Option<String> },
+    /// Agent session ended: clear the pane's marker.
+    NotifyOff { pane: u64 },
+    /// Mouse wheel / trackpad over grid cell (col, row); lines > 0 scrolls up (into history).
+    Scroll { col: u16, row: u16, lines: i32 },
+    /// From `rgvaterm focus` inside a pane: move focus in that pane's session
+    /// (`left` `right` `up` `down` `last`), or just report it when `dir` is None.
+    Focus { pane: u64, dir: Option<String> },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -112,6 +119,10 @@ pub enum ServerMsg {
     /// Server asks the GUI to close (detach / server exit).
     Detach,
     Ok,
+    /// Reply to `Focus`: the session's focused pane afterwards.
+    Focused { pane: u64, zoomed: bool },
+    /// Config was reloaded (<prefix> r): re-read window settings live.
+    Reload,
 }
 
 pub fn send<T: Serialize, W: Write>(w: &mut W, msg: &T) -> io::Result<()> {

@@ -212,15 +212,21 @@ impl Server {
         let copy = focused.is_some_and(|p| p.in_copy_mode());
         let mut left = vec![];
         if st.show_session {
-            let badge_bg = match (c.mode, copy) {
-                (Mode::Prefix, _) => th.ui_ask(),
-                (_, true) => th.ui_busy(),
-                _ => th.ui_accent(),
+            let u = &th.ui;
+            let (badge_fg, badge_bg) = match (c.mode, copy) {
+                (Mode::Prefix, _) => (
+                    u.session_prefix_fg.unwrap_or(th.background),
+                    u.session_prefix_bg.unwrap_or_else(|| th.ui_ask()),
+                ),
+                (_, true) => (u.session_fg.unwrap_or(th.background), u.session_bg.unwrap_or_else(|| th.ui_busy())),
+                _ => (u.session_fg.unwrap_or(th.background), u.session_bg.unwrap_or_else(|| th.ui_accent())),
             };
-            left.push(seg(format!(" {} ", s.name), th.background, badge_bg, F_BOLD));
+            left.push(seg(format!(" {} ", s.name), badge_fg, badge_bg, F_BOLD));
         }
         if c.mode == Mode::Prefix {
-            left.push(seg(format!(" {} ", self.binds.prefix_spec), th.background, th.ui_ask(), F_BOLD));
+            if st.show_prefix {
+                left.push(seg(format!(" {} ", self.binds.prefix_spec), th.background, th.ui_ask(), F_BOLD));
+            }
         } else if copy {
             left.push(seg(" COPY ", th.background, th.ui_busy(), F_BOLD));
         }
@@ -292,6 +298,16 @@ impl Server {
         if let Some(b) = s.floating.and_then(|f| self.panes.get(&f)).and_then(|p| self.pane_badge(p)) {
             if let Some(sg) = self.badge_seg(Some(b), bar) {
                 wl.push(seg(" ◱", muted, bar, 0));
+                wl.push(sg);
+            }
+        }
+        // Popups running agents (e.g. opencode / claude in a popup).
+        let mut names: Vec<&String> = self.popups.keys().collect();
+        names.sort();
+        for name in names {
+            let b = self.panes.get(&self.popups[name]).and_then(|p| self.pane_badge(p));
+            if let Some(sg) = self.badge_seg(b, bar) {
+                wl.push(seg(format!(" ◱{name} "), muted, bar, 0));
                 wl.push(sg);
             }
         }
@@ -385,6 +401,23 @@ impl Server {
                         }
                     }
                 }
+                let mut names: Vec<&String> = self.popups.keys().collect();
+                names.sort();
+                let agent_popups: Vec<_> = names
+                    .into_iter()
+                    .filter_map(|n| self.panes.get(&self.popups[n]).filter(|p| p.agent.is_some()).map(|p| (n, p)))
+                    .collect();
+                if !agent_popups.is_empty() {
+                    items.push(Item { depth: 0, label: "popups".into(), badge: None, target: Target::None, header: true });
+                    for (name, p) in agent_popups {
+                        items.push(Self::item(
+                            1,
+                            format!("{name} · {}", pane_label(p)),
+                            Some(self.state_label(p)),
+                            Target::Popup(name.clone()),
+                        ));
+                    }
+                }
             }
             OverlayKind::Agents => {
                 let rank = |p: &Pane| match self.pane_badge(p) {
@@ -406,6 +439,14 @@ impl Server {
                         let label = format!("{} › floating · {}", s.name, pane_label(p));
                         rows.push((rank(p), label, self.state_label(p), Target::Pane(s.id, 0, p.id)));
                     }
+                }
+                // Popups are global (not tied to one session).
+                let mut names: Vec<&String> = self.popups.keys().collect();
+                names.sort();
+                for name in names {
+                    let Some(p) = self.panes.get(&self.popups[name]).filter(|p| p.agent.is_some()) else { continue };
+                    let label = format!("popup {name} · {}", pane_label(p));
+                    rows.push((rank(p), label, self.state_label(p), Target::Popup(name.clone())));
                 }
                 rows.sort_by_key(|r| r.0);
                 for (_, label, st, target) in rows {
@@ -647,6 +688,19 @@ impl Server {
         let (sid, wid, pid) = match t {
             Target::None => return,
             Target::Action(a) => return self.run_action(cid, &a),
+            Target::Popup(name) => {
+                let Some(sid) = self.client_session(cid) else { return };
+                let shown = self.session(sid).is_some_and(|s| s.popup.as_deref() == Some(name.as_str()));
+                if !shown {
+                    self.toggle_popup(cid, sid, &name);
+                }
+                if let Some(p) = self.popups.get(&name).and_then(|p| self.panes.get_mut(p)) {
+                    if p.agent != Some(AgentState::Ask) {
+                        p.agent_unseen = false;
+                    }
+                }
+                return self.mark_all();
+            }
             Target::Session(s) => (s, None, None),
             Target::Window(s, w) => (s, Some(w), None),
             Target::Pane(s, w, p) => (s, Some(w), Some(p)),
@@ -706,6 +760,9 @@ fn fmt_ago(s: u64) -> String {
 
 pub fn key_label(k: &Key) -> String {
     let mut s = String::new();
+    if k.mods.sup {
+        s.push_str("D-");
+    }
     if k.mods.ctrl {
         s.push_str("C-");
     }

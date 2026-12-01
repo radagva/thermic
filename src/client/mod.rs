@@ -155,6 +155,9 @@ struct App {
     sent_size: (u16, u16),
     /// Background color last handed to the OS window (translucent mode).
     window_bg: Option<Rgb>,
+    /// Pointer position (physical px) and fractional trackpad scroll not yet sent.
+    pointer: (f64, f64),
+    scroll_acc: f64,
 }
 
 impl App {
@@ -178,6 +181,41 @@ impl App {
         }
     }
 
+    /// <prefix> r: re-read window settings and apply them to this window live.
+    fn reload_config(&mut self) {
+        let Ok(new) = Config::try_load() else { return }; // the server shows the error
+        let old = std::mem::replace(&mut self.cfg, new);
+        // A new [font] size wins; otherwise keep any Cmd-+/- zoom.
+        let size_changed = old.font.size != self.cfg.font.size;
+        if size_changed {
+            self.font_size = self.cfg.font.size;
+        }
+        let Some(r) = &mut self.renderer else { return };
+        r.apply_config(&old, &self.cfg, self.font_size, size_changed);
+        let w = &self.cfg.window;
+        if old.window.titlebar_style() != w.titlebar_style() {
+            log::info!("titlebar style changes apply to new windows");
+        }
+        r.window.set_transparent(w.opacity() < 1.0);
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::{OptionAsAlt as O, WindowExtMacOS};
+            r.window.set_option_as_alt(match self.cfg.option_as_alt.sides() {
+                (true, true) => O::Both,
+                (true, false) => O::OnlyLeft,
+                (false, true) => O::OnlyRight,
+                (false, false) => O::None,
+            });
+            let bg = self.window_bg.unwrap_or_else(|| crate::theme::Theme::load(&self.cfg.theme).background);
+            // Opaque windows still get the color so the title bar area matches.
+            macos::set_background(&r.window, bg, w.opacity());
+            self.window_bg = Some(bg);
+            macos::set_blur(&r.window, if w.opacity() < 1.0 { w.background_blur } else { 0 });
+        }
+        r.window.request_redraw();
+        self.sync_size();
+    }
+
     fn set_font_size(&mut self, size: f32) {
         self.font_size = size.clamp(6.0, 72.0);
         if let Some(r) = &mut self.renderer {
@@ -192,10 +230,17 @@ impl App {
             return;
         }
         let m = self.mods.state();
-        // Cmd shortcuts are handled by the GUI itself.
-        if m.super_key() {
+        // Cmd shortcuts are handled by the GUI itself; Cmd + named keys (arrows, ...)
+        // go to the server as `D-` keys so they can be bound.
+        if m.super_key() && !matches!(ev.logical_key, WKey::Named(n) if n != NamedKey::Space) {
             if let WKey::Character(s) = ev.key_without_modifiers() {
                 match s.as_str() {
+                    "f" if m.control_key() => {
+                        if let Some(r) = &self.renderer {
+                            let fs = r.window.fullscreen().is_some();
+                            r.window.set_fullscreen((!fs).then_some(winit::window::Fullscreen::Borderless(None)));
+                        }
+                    }
                     "v" => {
                         let text = crate::server::clipboard_get();
                         self.send(ClientMsg::Paste(text));
@@ -211,8 +256,11 @@ impl App {
             return;
         }
         let (left_alt, right_alt) = self.cfg.option_as_alt.sides();
+        // Option never composes a character on named keys, so either side is Alt there.
+        let named = matches!(ev.logical_key, WKey::Named(_));
         let alt = if cfg!(target_os = "macos") {
-            (left_alt && self.mods.lalt_state() == ModifiersKeyState::Pressed)
+            (named && m.alt_key())
+                || (left_alt && self.mods.lalt_state() == ModifiersKeyState::Pressed)
                 || (right_alt && self.mods.ralt_state() == ModifiersKeyState::Pressed)
                 || (left_alt && right_alt && m.alt_key())
         } else {
@@ -278,7 +326,7 @@ impl App {
             }
             _ => return,
         };
-        let mods = Mods { ctrl, alt, shift, sup: false };
+        let mods = Mods { ctrl, alt, shift, sup: m.super_key() };
         self.send(ClientMsg::Key(Key { code, mods }));
     }
 }
@@ -360,6 +408,30 @@ impl ApplicationHandler<UserEv> for App {
                 self.set_font_size(size);
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m,
+            WindowEvent::CursorMoved { position, .. } => self.pointer = (position.x, position.y),
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                let Some(r) = &self.renderer else { return };
+                let lines = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => {
+                        self.scroll_acc = 0.0;
+                        (y * self.cfg.scroll_lines.max(1) as f32).round() as i32
+                    }
+                    winit::event::MouseScrollDelta::PixelDelta(p) => {
+                        // Trackpad: accumulate pixels into whole lines for smooth scrolling.
+                        if phase == winit::event::TouchPhase::Started {
+                            self.scroll_acc = 0.0;
+                        }
+                        self.scroll_acc += p.y / r.cell_height() as f64;
+                        let whole = self.scroll_acc.trunc();
+                        self.scroll_acc -= whole;
+                        whole as i32
+                    }
+                };
+                if lines != 0 {
+                    let (col, row) = r.cell_at(self.pointer.0, self.pointer.1);
+                    self.send(ClientMsg::Scroll { col, row, lines });
+                }
+            }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => self.on_key(&event, el),
             WindowEvent::RedrawRequested => {
                 if let Some(r) = &mut self.renderer {
@@ -377,7 +449,7 @@ impl ApplicationHandler<UserEv> for App {
         match ev {
             UserEv::Server(ServerMsg::Frame(f)) => {
                 #[cfg(target_os = "macos")]
-                if self.cfg.window.opacity() < 1.0 && self.window_bg != Some(f.background) {
+                if self.window_bg.is_some() && self.window_bg != Some(f.background) {
                     if let Some(r) = &self.renderer {
                         macos::set_background(&r.window, f.background, self.cfg.window.opacity());
                     }
@@ -388,6 +460,7 @@ impl ApplicationHandler<UserEv> for App {
                     r.window.request_redraw();
                 }
             }
+            UserEv::Server(ServerMsg::Reload) => self.reload_config(),
             UserEv::Server(ServerMsg::Title(t)) => {
                 if let Some(r) = &self.renderer {
                     r.window.set_title(&t);
@@ -437,6 +510,8 @@ pub fn run(session: Option<String>) -> anyhow::Result<()> {
         font_size,
         sent_size: (0, 0),
         window_bg: None,
+        pointer: (0.0, 0.0),
+        scroll_acc: 0.0,
     };
     let _ = &app.proxy;
     event_loop.run_app(&mut app)?;

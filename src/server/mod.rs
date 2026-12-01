@@ -96,6 +96,8 @@ pub enum Target {
     Pane(u64, u64, u64),
     /// Run an action (key list: Enter runs the shortcut).
     Action(String),
+    /// Show a popup by name in the client's session.
+    Popup(String),
 }
 
 pub struct Item {
@@ -614,7 +616,32 @@ impl Server {
                 }
                 self.reply(cid, ServerMsg::Ok);
             }
+            ClientMsg::Focus { pane, dir } => {
+                let Some(sid) = self.session_of_pane(pane) else {
+                    return self.reply(cid, ServerMsg::Ok);
+                };
+                if let Some(d) = dir.filter(|d| ["left", "right", "up", "down", "last"].contains(&d.as_str())) {
+                    let action = if d == "last" { "last-pane".to_string() } else { format!("focus-{d}") };
+                    self.run_action_in(cid, sid, &action);
+                    self.mark_session(sid);
+                }
+                let zoomed = self.session(sid).and_then(|s| s.windows.get(s.active)).is_some_and(|w| w.zoomed);
+                match self.focused(sid) {
+                    Some(p) => self.reply(cid, ServerMsg::Focused { pane: p, zoomed }),
+                    None => self.reply(cid, ServerMsg::Ok),
+                }
+            }
             ClientMsg::Paste(s) => self.paste(cid, s),
+            ClientMsg::Scroll { col, row, lines } => self.on_scroll(cid, col, row, lines),
+            ClientMsg::NotifyOff { pane } => {
+                if let Some(p) = self.panes.get_mut(&pane) {
+                    p.agent = None;
+                    p.agent_unseen = false;
+                    p.agent_since = None;
+                }
+                self.mark_all();
+                self.reply(cid, ServerMsg::Ok);
+            }
             ClientMsg::Notify { pane, state } => {
                 self.agent_notify(pane, state);
                 self.reply(cid, ServerMsg::Ok);
@@ -800,6 +827,16 @@ impl Server {
         s.windows.get(s.active).map(|w| w.active)
     }
 
+    /// The session part of `touch`, for changes not made from an attached window.
+    fn touch_session(&mut self, sid: u64) {
+        self.recent_session = Some(sid);
+        if let Some(p) = self.focused(sid).and_then(|p| self.panes.get_mut(&p)) {
+            if p.agent == Some(AgentState::Idle) {
+                p.agent_unseen = false;
+            }
+        }
+    }
+
     fn client_session(&self, cid: u64) -> Option<u64> {
         self.clients.get(&cid).map(|c| c.session)
     }
@@ -807,12 +844,7 @@ impl Server {
     /// After focus changes: remember session, clear "unseen" agent markers, redraw.
     fn touch(&mut self, cid: u64) {
         let Some(sid) = self.client_session(cid) else { return };
-        self.recent_session = Some(sid);
-        if let Some(p) = self.focused(sid).and_then(|p| self.panes.get_mut(&p)) {
-            if p.agent == Some(AgentState::Idle) {
-                p.agent_unseen = false;
-            }
-        }
+        self.touch_session(sid);
         let title = self.title_for(sid);
         if let Some(c) = self.clients.get_mut(&cid) {
             c.dirty = true;
@@ -886,13 +918,20 @@ impl Server {
         }
     }
 
+    /// Redraw every session where `pid` is visible: in the active window, as the
+    /// floating pane, or as the shown popup (popups are global, so possibly several).
     fn mark_pane_dirty(&mut self, pid: u64) {
-        let sid = self
+        let sids: Vec<u64> = self
             .sessions
             .iter()
-            .find(|s| s.floating == Some(pid) || s.windows.get(s.active).is_some_and(|w| w.root.contains(pid)))
-            .map(|s| s.id);
-        if let Some(sid) = sid {
+            .filter(|s| {
+                s.floating == Some(pid)
+                    || s.popup.as_ref().and_then(|n| self.popups.get(n)) == Some(&pid)
+                    || s.windows.get(s.active).is_some_and(|w| w.root.contains(pid))
+            })
+            .map(|s| s.id)
+            .collect();
+        for sid in sids {
             self.mark_session(sid);
         }
     }
@@ -1092,12 +1131,21 @@ impl Server {
             c.mode = Mode::Prefix;
             return;
         }
-        if let Some(a) = self.binds.global.get(&key).cloned() {
-            return self.run_action(cid, &a);
-        }
         let sid = c.session;
-        let Some(pid) = self.focused(sid) else { return };
-        if self.panes.get(&pid).is_some_and(|p| p.in_copy_mode()) {
+        let focused = self.focused(sid);
+        let copy = focused.is_some_and(|pid| self.panes.get(&pid).is_some_and(|p| p.in_copy_mode()));
+        if let Some(a) = self.binds.global.get(&key).cloned() {
+            // Typing shortcuts (send-keys) don't reach the shell from copy mode.
+            if !(copy && a.starts_with("send-keys:")) {
+                return self.run_action(cid, &a);
+            }
+        }
+        // Unbound Cmd combinations do nothing.
+        if key.mods.sup {
+            return;
+        }
+        let Some(pid) = focused else { return };
+        if copy {
             return self.copy_key(cid, pid, key);
         }
         let Some(p) = self.panes.get_mut(&pid) else { return };
@@ -1115,6 +1163,76 @@ impl Server {
             *term.mode()
         };
         p.write(keys::encode(key, mode.contains(TermMode::APP_CURSOR)));
+    }
+
+    /// Pane under a grid cell for this client, with its rect (popups/floating first).
+    fn pane_at(&self, cid: u64, col: u16, row: u16) -> Option<(u64, Rect)> {
+        let c = self.clients.get(&cid)?;
+        let s = self.session(c.session)?;
+        let area = content_rect(c.cols, c.rows, self.status_top());
+        let inside = |r: Rect| col >= r.x && col < r.right() && row >= r.y && row < r.bottom();
+        let float = s
+            .popup
+            .as_ref()
+            .and_then(|n| Some((*self.popups.get(n)?, self.cfg.popups.get(n)?)))
+            .map(|(p, pc)| (p, float_rect(area, pc.width, pc.height)))
+            .or_else(|| {
+                s.floating.filter(|_| s.float_visible).map(|f| (f, float_rect(area, self.cfg.floating.width, self.cfg.floating.height)))
+            });
+        if let Some((p, fr)) = float {
+            // While a popup is open it owns the wheel (like a modal).
+            let inner = Rect::new(fr.x + 1, fr.y + 1, fr.w.saturating_sub(2), fr.h.saturating_sub(2));
+            return Some((p, inner));
+        }
+        let w = s.windows.get(s.active)?;
+        let (rects, _) = window_rects(w, area);
+        rects.into_iter().find(|(_, r)| inside(*r))
+    }
+
+    /// Mouse wheel / trackpad: history scroll, or wheel events / arrows for full-screen apps.
+    fn on_scroll(&mut self, cid: u64, col: u16, row: u16, lines: i32) {
+        if lines == 0 || self.clients.get(&cid).is_none_or(|c| c.overlay.is_some() || c.prompt.is_some()) {
+            return;
+        }
+        let Some((pid, r)) = self.pane_at(cid, col, row) else { return };
+        let Some(p) = self.panes.get(&pid) else { return };
+        let arc = p.term.clone();
+        let mut term = arc.lock();
+        let mode = *term.mode();
+        let n = lines.unsigned_abs().min(200) as usize;
+        let to_app: Option<Vec<u8>> = if mode.intersects(TermMode::MOUSE_MODE) {
+            // The app asked for mouse events (nvim mouse=a, lazygit...): send wheel buttons.
+            let (x, y) = (col.saturating_sub(r.x) + 1, row.saturating_sub(r.y) + 1);
+            let button: u8 = if lines > 0 { 64 } else { 65 };
+            let one = if mode.contains(TermMode::SGR_MOUSE) {
+                format!("\x1b[<{button};{x};{y}M").into_bytes()
+            } else {
+                let enc = |v: u16| (32 + v).min(255) as u8;
+                vec![0x1b, b'[', b'M', 32 + button, enc(x), enc(y)]
+            };
+            Some(one.repeat(n))
+        } else if mode.contains(TermMode::ALT_SCREEN) {
+            // less/man/htop without mouse support: the wheel becomes arrow keys.
+            let seq: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            Some(seq.repeat(n))
+        } else {
+            if mode.contains(TermMode::VI) {
+                copy::vi_scroll(&mut term, lines);
+            } else {
+                term.scroll_display(Scroll::Delta(lines));
+            }
+            None
+        };
+        drop(term);
+        if let Some(bytes) = to_app {
+            p.write(bytes);
+        }
+        self.mark_pane_dirty(pid);
     }
 
     fn arm_repeat(&mut self, cid: u64) {
@@ -1316,6 +1434,10 @@ impl Server {
 
     fn run_action(&mut self, cid: u64, action: &str) {
         let Some(sid) = self.client_session(cid) else { return };
+        self.run_action_in(cid, sid, action)
+    }
+
+    fn run_action_in(&mut self, cid: u64, sid: u64, action: &str) {
         let size = self.session(sid).map(|s| s.size).unwrap_or((80, 24));
         let float_focused = self.session(sid).is_some_and(|s| s.float_visible && s.floating.is_some());
         let focused_cwd = || self.focused(sid).and_then(|p| self.panes.get(&p)).and_then(|p| p.cwd());
@@ -1589,6 +1711,12 @@ impl Server {
                 for c in self.clients.values_mut() {
                     c.last = None;
                 }
+                // Windows re-read their own settings (opacity, blur, font, padding...).
+                for c in self.clients.values() {
+                    if c.attached {
+                        let _ = c.tx.try_send(ServerMsg::Reload);
+                    }
+                }
                 self.message(cid, format!("reloaded {}", config_dir().join("config.toml").display()));
             }
             "send-prefix" => {
@@ -1598,7 +1726,12 @@ impl Server {
             }
             other => return self.message(cid, format!("unknown action: {other}")),
         }
-        self.touch(cid);
+        if self.clients.get(&cid).is_some_and(|c| c.attached && c.session == sid) {
+            self.touch(cid);
+        } else {
+            self.touch_session(sid);
+            self.mark_all();
+        }
     }
 
     // ---------------------------------------------------------------- plugins

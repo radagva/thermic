@@ -15,6 +15,8 @@ pub struct Config {
     pub option_as_alt: OptionAsAlt,
     /// Number shown for the first window (tmux `base-index`).
     pub base_index: usize,
+    /// Lines per mouse-wheel notch (trackpads scroll smoothly by pixels).
+    pub scroll_lines: u32,
     pub keys: KeyConfig,
     pub status: StatusConfig,
     pub colors: UiColors,
@@ -37,6 +39,7 @@ impl Default for Config {
             scrollback: 10_000,
             option_as_alt: OptionAsAlt::Bool(true),
             base_index: 1,
+            scroll_lines: 3,
             keys: KeyConfig::default(),
             status: StatusConfig::default(),
             colors: UiColors::default(),
@@ -72,7 +75,7 @@ impl OptionAsAlt {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct FontConfig {
     /// Path to a .ttf/.otf/.ttc file (append `#N` for a collection index).
@@ -175,6 +178,8 @@ pub struct StatusConfig {
     pub left: Vec<PluginConfig>,
     pub right: Vec<PluginConfig>,
     pub show_session: bool,
+    /// Show the prefix key (e.g. `C-a`) as a badge while the prefix is active.
+    pub show_prefix: bool,
     /// Window label formats. Placeholders: {index} {name}
     pub window_format: String,
     pub window_current_format: String,
@@ -199,6 +204,7 @@ impl Default for StatusConfig {
                 bold: false,
             }],
             show_session: true,
+            show_prefix: true,
             window_format: "{index}:{name}".into(),
             window_current_format: "{index}:{name}".into(),
             window_current_bold: true,
@@ -244,6 +250,11 @@ pub struct UiColors {
     pub window_bg: Option<String>,
     pub window_current_fg: Option<String>,
     pub window_current_bg: Option<String>,
+    /// Session badge colors; `session_prefix_*` apply while the prefix is active.
+    pub session_fg: Option<String>,
+    pub session_bg: Option<String>,
+    pub session_prefix_fg: Option<String>,
+    pub session_prefix_bg: Option<String>,
     pub ask: Option<String>,
     pub done: Option<String>,
     pub busy: Option<String>,

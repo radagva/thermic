@@ -8,7 +8,7 @@ use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::vi_mode::ViMotion;
 
-fn vi_scroll<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>, lines: i32) {
+pub(super) fn vi_scroll<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>, lines: i32) {
     let old = term.grid().display_offset() as i32;
     term.scroll_display(Scroll::Delta(lines));
     let moved = term.grid().display_offset() as i32 - old;

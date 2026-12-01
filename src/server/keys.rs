@@ -16,7 +16,6 @@ pub fn normalize(mut k: Key) -> Key {
             k.mods.shift = true;
         }
     }
-    k.mods.sup = false;
     k
 }
 
@@ -29,6 +28,7 @@ pub fn parse_key(spec: &str) -> Option<Key> {
                 "C" => mods.ctrl = true,
                 "M" | "A" => mods.alt = true,
                 "S" => mods.shift = true,
+                "D" => mods.sup = true, // Cmd (macOS), as in nvim's <D-…>
                 _ => break,
             }
             rest = &rest[2..];
@@ -118,6 +118,15 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("9", "select-window-9"),
 ];
 
+/// Global (no-prefix) defaults: macOS text-editing shortcuts, as in Ghostty.
+/// Override or remove them in `[keys.global]` (`"M-Left" = "none"`).
+pub const DEFAULT_GLOBAL: &[(&str, &str)] = &[
+    ("D-Left", "send-keys:\\x01"),  // Cmd-Left: start of line (C-a)
+    ("D-Right", "send-keys:\\x05"), // Cmd-Right: end of line (C-e)
+    ("M-Left", "send-keys:\\eb"),   // Option-Left: word back
+    ("M-Right", "send-keys:\\ef"),  // Option-Right: word forward
+];
+
 pub struct Bindings {
     pub prefix: Key,
     pub prefix_spec: String,
@@ -149,9 +158,13 @@ impl Bindings {
                 None => log::warn!("bad key in [keys.bindings]: {k}"),
             }
         }
-        let mut global = HashMap::new();
+        let mut global: HashMap<Key, String> =
+            DEFAULT_GLOBAL.iter().map(|(k, a)| (parse_key(k).unwrap(), a.to_string())).collect();
         for (k, a) in &cfg.global {
             match parse_key(k) {
+                Some(key) if a == "none" => {
+                    global.remove(&key);
+                }
                 Some(key) => {
                     global.insert(key, a.clone());
                 }
@@ -403,6 +416,18 @@ mod tests {
         assert_eq!(encode(parse_key("M-x").unwrap(), false), b"\x1bx".to_vec());
         assert_eq!(encode(parse_key("Up").unwrap(), true), b"\x1bOA".to_vec());
         assert_eq!(encode(parse_key("C-Left").unwrap(), false), b"\x1b[1;5D".to_vec());
+    }
+
+    #[test]
+    fn default_globals() {
+        let b = Bindings::from_config(&KeyConfig::default());
+        let cmd_left = Key { code: KeyCode::Named(Named::Left), mods: Mods { sup: true, ..Default::default() } };
+        assert_eq!(b.global.get(&normalize(cmd_left)).map(|a| unescape(&a["send-keys:".len()..])), Some(vec![1]));
+        let alt_right = parse_key("M-Right").unwrap();
+        assert_eq!(b.global.get(&alt_right).map(|a| unescape(&a["send-keys:".len()..])), Some(b"\x1bf".to_vec()));
+        let mut cfg = KeyConfig::default();
+        cfg.global.insert("M-Left".into(), "none".into());
+        assert!(!Bindings::from_config(&cfg).global.contains_key(&parse_key("M-Left").unwrap()));
     }
 
     #[test]

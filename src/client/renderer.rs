@@ -66,6 +66,19 @@ fn rgba(c: Rgb) -> [f32; 4] {
     [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0, 1.0]
 }
 
+/// Translucent: CAMetalLayer composites premultiplied output, which is what our
+/// "over" blending produces on a transparent clear.
+fn alpha_mode_for(opacity: f32, modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
+    if opacity < 1.0 {
+        [wgpu::CompositeAlphaMode::PostMultiplied, wgpu::CompositeAlphaMode::PreMultiplied]
+            .into_iter()
+            .find(|m| modes.contains(m))
+            .unwrap_or(modes[0])
+    } else {
+        wgpu::CompositeAlphaMode::Opaque
+    }
+}
+
 fn titlebar_inset(cfg: &Config) -> f32 {
     if cfg!(target_os = "macos") && cfg.window.titlebar_style() == "transparent" {
         cfg.window.titlebar_inset.unwrap_or(28.0)
@@ -92,6 +105,7 @@ pub struct Renderer {
     /// Extra top inset (transparent title bar), physical pixels.
     pub pad_top: f32,
     opacity: f32,
+    alpha_modes: Vec<wgpu::CompositeAlphaMode>,
     insts: Vec<Inst>,
 }
 
@@ -118,14 +132,8 @@ impl Renderer {
         let opacity = cfg.window.opacity();
         // Translucent: CAMetalLayer composites premultiplied output, which is what
         // our "over" blending produces from a premultiplied clear color.
-        config.alpha_mode = if opacity < 1.0 {
-            [wgpu::CompositeAlphaMode::PostMultiplied, wgpu::CompositeAlphaMode::PreMultiplied]
-                .into_iter()
-                .find(|m| caps.alpha_modes.contains(m))
-                .unwrap_or(caps.alpha_modes[0])
-        } else {
-            wgpu::CompositeAlphaMode::Opaque
-        };
+        let alpha_modes = caps.alpha_modes.clone();
+        config.alpha_mode = alpha_mode_for(opacity, &alpha_modes);
         config.desired_maximum_frame_latency = 1;
         surface.configure(&device, &config);
 
@@ -251,6 +259,7 @@ impl Renderer {
             padding: cfg.window.padding * scale,
             pad_top: titlebar_inset(cfg) * scale,
             opacity,
+            alpha_modes,
             insts: Vec::with_capacity(inst_cap),
         })
     }
@@ -274,6 +283,26 @@ impl Renderer {
         }
     }
 
+    /// Apply window settings after a config reload. Rebuilds fonts only if they changed.
+    pub fn apply_config(&mut self, old: &Config, cfg: &Config, size: f32, size_changed: bool) {
+        if old.font != cfg.font || size_changed {
+            self.set_font(cfg, size);
+        } else {
+            let scale = self.window.scale_factor() as f32;
+            self.padding = cfg.window.padding * scale;
+            self.pad_top = titlebar_inset(cfg) * scale;
+        }
+        let opacity = cfg.window.opacity();
+        if opacity != self.opacity {
+            self.opacity = opacity;
+            let mode = alpha_mode_for(opacity, &self.alpha_modes);
+            if mode != self.config.alpha_mode {
+                self.config.alpha_mode = mode;
+                self.surface.configure(&self.device, &self.config);
+            }
+        }
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         if w == 0 || h == 0 {
             return;
@@ -284,6 +313,17 @@ impl Renderer {
     }
 
     /// Grid size that fits the current surface.
+    /// Grid cell under a physical pixel position.
+    pub fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
+        let cx = ((x as f32 - self.padding) / self.fonts.cell_w).max(0.0);
+        let cy = ((y as f32 - self.padding - self.pad_top) / self.fonts.cell_h).max(0.0);
+        (cx as u16, cy as u16)
+    }
+
+    pub fn cell_height(&self) -> f32 {
+        self.fonts.cell_h
+    }
+
     pub fn grid_size(&self) -> (u16, u16) {
         let w = self.config.width as f32 - 2.0 * self.padding;
         let h = self.config.height as f32 - 2.0 * self.padding - self.pad_top;
@@ -291,7 +331,7 @@ impl Renderer {
     }
 
     fn glyph(&mut self, ch: char, style: u8, x: f32, y: f32, color: Rgb) {
-        if let Some(g) = self.atlas.get(&self.fonts, ch, style) {
+        if let Some(g) = self.atlas.get(&mut self.fonts, ch, style) {
             let a = ATLAS as f32;
             self.insts.push(Inst {
                 pos: [(x + g.ox).round(), (y + g.oy).round()],
