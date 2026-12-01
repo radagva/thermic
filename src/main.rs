@@ -3,6 +3,7 @@ mod config;
 mod protocol;
 mod server;
 mod theme;
+mod usage;
 
 use clap::{Parser, Subcommand};
 use protocol::{AgentState, ClientMsg, ServerMsg};
@@ -60,6 +61,16 @@ enum Cmd {
     },
     /// List sessions.
     Ls,
+    /// Show quota / rate-limit usage of the AI agents installed and signed in here
+    /// (Claude Code, GitHub Copilot CLI). Uses each agent's own stored sign-in.
+    Usage {
+        /// Keep it on screen and refresh (r refresh, q / Esc quit); used by `<prefix> q`.
+        #[arg(long)]
+        watch: bool,
+        /// Seconds between refreshes with --watch.
+        #[arg(long, default_value_t = 60)]
+        every: u64,
+    },
     /// Stop the server and all sessions (layout is saved first).
     KillServer,
     /// List available themes.
@@ -200,6 +211,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Cmd::Capture { cols, rows, session, send, wait }) => capture(cols, rows, session, send, wait),
+        Some(Cmd::Usage { watch, every }) => usage::run(watch, std::time::Duration::from_secs(every.max(10))),
         Some(Cmd::Themes) => {
             let mut names = vec!["thermic-dark".to_string(), "thermic-light".to_string()];
             for dir in theme::Theme::dirs() {

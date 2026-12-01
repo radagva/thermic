@@ -81,6 +81,7 @@ The default prefix is `C-a` (set `keys.prefix`). Press `<prefix> ?` to see every
 | `z` | zoom pane | `r` | reload config |
 | `=` | equalize splits | `x` | kill pane |
 | `o` | next pane | `C-a` | send `C-a` to the program |
+| `b` | **agent notifications** | `q` | **agent quota usage** |
 
 **Copy mode** (`<prefix> [`) uses vim keys: `h j k l w b e W B E 0 ^ $ H M L { } %`, `gg`/`G`,
 `C-u`/`C-d`/`C-b`/`C-f`, `v` (char), `V` (line), and `C-v` (block) to select, `y` to yank to the clipboard,
@@ -124,6 +125,19 @@ The markers appear in several places:
 A bell at the right end of the bar counts agents that asked or finished while you weren't looking at their pane (or while thermic wasn't the focused app). It turns the ask color when one of them is waiting for input. `<prefix> b` lists them, newest first: `enter` jumps to that pane, `x` dismisses one, `X` clears all. Looking at a pane also clears it. Change the glyph with `icon_bell` under `[agents]`.
 
 Outside thermic, `notify` is a silent no-op.
+
+### Quota usage
+
+`<prefix> q` opens the **agent usage** popup. It shows how much of each agent's plan you've used, and when that usage resets:
+
+| Agent | Shown when | Reads its sign-in from | Shows |
+|---|---|---|---|
+| Claude Code | `claude` is installed or `~/.claude` exists | Keychain `Claude Code-credentials` (Linux: `~/.claude/.credentials.json`) | 5-hour session and weekly limits (plus Opus/Sonnet weekly and extra usage when your plan has them) |
+| GitHub Copilot CLI | `copilot` is installed or `~/.copilot` exists | `$COPILOT_GITHUB_TOKEN` / `$GH_TOKEN` / `$GITHUB_TOKEN`, else Keychain `copilot-cli` | premium requests used / included, and which quotas are unlimited |
+
+Agents that aren't installed are left out. An installed agent that isn't signed in, or whose sign-in has expired, shows a hint to sign in again with its own CLI. thermic never refreshes or stores tokens. It sends each token only to that agent's own API, and passes it to `curl` on stdin, so it never shows up in `ps`. macOS may ask once whether `security` can read the Keychain item.
+
+Inside the popup, `r` refreshes and `q` / `Esc` closes it. It also refreshes on its own every minute. Outside the popup, `thermic usage` prints the same report once, and `thermic usage --watch` keeps it on screen. To change the popup's size or command, define your own `[popups.usage]`.
 
 ### Claude Code
 

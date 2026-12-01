@@ -101,6 +101,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("w", "choose-tree"),
     ("a", "agents"),
     ("b", "notifications"),
+    ("q", "popup:usage"),
     ("f", "toggle-floating"),
     ("[", "copy-mode"),
     ("]", "paste"),

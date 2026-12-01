@@ -541,6 +541,9 @@ impl Server {
         }
         if let Some(n) = a.strip_prefix("popup:") {
             if let Some(pc) = self.cfg.popups.get(n) {
+                if let Some(t) = &pc.title {
+                    return format!("popup: {t}");
+                }
                 let what = if pc.command.trim().is_empty() { "shell" } else { pc.command.trim() };
                 return format!("popup: {what}");
             }

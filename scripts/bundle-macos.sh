@@ -70,7 +70,7 @@ if [[ "${1:-}" == "--install" ]]; then
   # Refresh Launch Services so Spotlight/Dock pick up the icon.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" || true
   echo "installed. Open it with Spotlight (thermic) or: open -a thermic"
-  if "$DEST/Contents/MacOS/thermic" ls 2>/dev/null | grep -q .; then
+  if "$DEST/Contents/MacOS/thermic" ls 2>/dev/null | grep -qv "^no server running"; then
     echo "note: a server from the previous build is still running your sessions."
     echo "      run 'thermic kill-server' (layout is saved and restored) to use the new build."
   fi

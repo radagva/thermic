@@ -407,16 +407,31 @@ impl Config {
     pub fn load() -> Config {
         Self::try_load().unwrap_or_else(|e| {
             log::error!("{e}");
-            Config::default()
+            let mut c = Config::default();
+            c.add_builtin_popups();
+            c
         })
     }
 
     pub fn try_load() -> Result<Config, String> {
         let path = config_dir().join("config.toml");
-        match std::fs::read_to_string(&path) {
-            Ok(s) => toml::from_str(&s).map_err(|e| format!("config error in {}: {e}", path.display())),
-            Err(_) => Ok(Config::default()),
-        }
+        let mut c: Config = match std::fs::read_to_string(&path) {
+            Ok(s) => toml::from_str(&s).map_err(|e| format!("config error in {}: {e}", path.display()))?,
+            Err(_) => Config::default(),
+        };
+        c.add_builtin_popups();
+        Ok(c)
+    }
+
+    /// Popups thermic ships with; a `[popups.NAME]` of the same name replaces them.
+    fn add_builtin_popups(&mut self) {
+        self.popups.entry("usage".into()).or_insert_with(|| PopupConfig {
+            command: "\"$THERMIC_BIN\" usage --watch".into(),
+            cwd: "~".into(),
+            width: 70,
+            height: 60,
+            title: Some("agent usage".into()),
+        });
     }
 
     pub fn shell(&self) -> String {
