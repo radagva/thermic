@@ -1,0 +1,202 @@
+//! Vim-style copy/history mode on top of alacritty_terminal's vi mode.
+
+use super::*;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Boundary, Column, Direction, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::search::RegexSearch;
+use alacritty_terminal::term::Term;
+use alacritty_terminal::vi_mode::ViMotion;
+
+fn vi_scroll<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>, lines: i32) {
+    let old = term.grid().display_offset() as i32;
+    term.scroll_display(Scroll::Delta(lines));
+    let moved = term.grid().display_offset() as i32 - old;
+    // At the edge of history keep moving the cursor like vim does.
+    let rest = lines - moved;
+    let cur = term.vi_mode_cursor;
+    term.vi_mode_cursor = cur.scroll(term, moved);
+    if rest != 0 {
+        let mut p = term.vi_mode_cursor.point;
+        p.line = (p.line - rest).grid_clamp(term, Boundary::Grid);
+        term.vi_mode_cursor.point = p;
+    }
+    let p = term.vi_mode_cursor.point;
+    if let Some(sel) = term.selection.as_mut().filter(|s| !s.is_empty()) {
+        sel.update(p, Side::Left);
+        sel.include_all();
+    }
+}
+
+fn toggle_selection<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>, ty: SelectionType) {
+    let p = term.vi_mode_cursor.point;
+    match term.selection.as_mut() {
+        Some(s) if s.ty == ty => term.selection = None,
+        Some(s) => s.ty = ty,
+        None => {
+            let mut s = Selection::new(ty, p, Side::Left);
+            s.include_all();
+            term.selection = Some(s);
+        }
+    }
+}
+
+fn exit_copy<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>) {
+    term.selection = None;
+    if term.mode().contains(TermMode::VI) {
+        term.toggle_vi_mode();
+    }
+    term.scroll_display(Scroll::Bottom);
+}
+
+fn search_jump<T: alacritty_terminal::event::EventListener>(
+    term: &mut Term<T>,
+    re: &mut RegexSearch,
+    forward: bool,
+) -> bool {
+    let p = term.vi_mode_cursor.point;
+    let (origin, dir) = if forward {
+        (p.add(term, Boundary::None, 1), Direction::Right)
+    } else {
+        (p.sub(term, Boundary::None, 1), Direction::Left)
+    };
+    match term.search_next(re, origin, dir, Side::Left, None) {
+        Some(m) => {
+            term.vi_goto_point(*m.start());
+            true
+        }
+        None => false,
+    }
+}
+
+impl Server {
+    pub(super) fn copy_key(&mut self, cid: u64, pid: u64, key: Key) {
+        let pending_g = self.clients.get_mut(&cid).map(|c| std::mem::take(&mut c.pending_g)).unwrap_or(false);
+        let Some(pane) = self.panes.get_mut(&pid) else { return };
+        let arc = pane.term.clone();
+        let mut term = arc.lock();
+        let ctrl = key.mods.ctrl;
+        let half = (pane.rows / 2).max(1) as i32;
+        let full = pane.rows.max(1) as i32;
+        let mut msg = None;
+        let mut prompt = None;
+        let motion = |m| Some(m);
+        let mv: Option<ViMotion> = match key.code {
+            KeyCode::Char('h') | KeyCode::Named(Named::Left) if !ctrl => motion(ViMotion::Left),
+            KeyCode::Char('j') | KeyCode::Named(Named::Down) if !ctrl => motion(ViMotion::Down),
+            KeyCode::Char('k') | KeyCode::Named(Named::Up) if !ctrl => motion(ViMotion::Up),
+            KeyCode::Char('l') | KeyCode::Named(Named::Right) if !ctrl => motion(ViMotion::Right),
+            KeyCode::Char('w') if !ctrl => motion(ViMotion::SemanticRight),
+            KeyCode::Char('b') if !ctrl => motion(ViMotion::SemanticLeft),
+            KeyCode::Char('e') if !ctrl => motion(ViMotion::SemanticRightEnd),
+            KeyCode::Char('W') => motion(ViMotion::WordRight),
+            KeyCode::Char('B') => motion(ViMotion::WordLeft),
+            KeyCode::Char('E') => motion(ViMotion::WordRightEnd),
+            KeyCode::Char('0') | KeyCode::Named(Named::Home) => motion(ViMotion::First),
+            KeyCode::Char('^') => motion(ViMotion::FirstOccupied),
+            KeyCode::Char('$') | KeyCode::Named(Named::End) => motion(ViMotion::Last),
+            KeyCode::Char('H') => motion(ViMotion::High),
+            KeyCode::Char('M') => motion(ViMotion::Middle),
+            KeyCode::Char('L') => motion(ViMotion::Low),
+            KeyCode::Char('{') => motion(ViMotion::ParagraphUp),
+            KeyCode::Char('}') => motion(ViMotion::ParagraphDown),
+            KeyCode::Char('%') => motion(ViMotion::Bracket),
+            _ => None,
+        };
+        if let Some(m) = mv {
+            term.vi_motion(m);
+        } else {
+            match key.code {
+                KeyCode::Named(Named::Escape) if term.selection.is_some() => term.selection = None,
+                KeyCode::Char('q') | KeyCode::Named(Named::Escape) => exit_copy(&mut term),
+                KeyCode::Char('c') if ctrl => exit_copy(&mut term),
+                KeyCode::Char('u') if ctrl => vi_scroll(&mut term, half),
+                KeyCode::Char('d') if ctrl => vi_scroll(&mut term, -half),
+                KeyCode::Char('b') if ctrl => vi_scroll(&mut term, full),
+                KeyCode::Named(Named::PageUp) => vi_scroll(&mut term, full),
+                KeyCode::Char('f') if ctrl => vi_scroll(&mut term, -full),
+                KeyCode::Named(Named::PageDown) => vi_scroll(&mut term, -full),
+                KeyCode::Char('y') if ctrl => vi_scroll(&mut term, 1),
+                KeyCode::Char('e') if ctrl => vi_scroll(&mut term, -1),
+                KeyCode::Char('g') if !ctrl => {
+                    if pending_g {
+                        let p = Point::new(term.topmost_line(), Column(0));
+                        term.vi_goto_point(p);
+                    } else if let Some(c) = self.clients.get_mut(&cid) {
+                        c.pending_g = true;
+                    }
+                }
+                KeyCode::Char('G') => {
+                    let p = Point::new(term.bottommost_line(), Column(0));
+                    term.vi_goto_point(p);
+                }
+                KeyCode::Char('v') if ctrl => toggle_selection(&mut term, SelectionType::Block),
+                KeyCode::Char('v') => toggle_selection(&mut term, SelectionType::Simple),
+                KeyCode::Char('V') => toggle_selection(&mut term, SelectionType::Lines),
+                KeyCode::Char('y') | KeyCode::Named(Named::Enter) => {
+                    if let Some(text) = term.selection_to_string() {
+                        clipboard_set(&text);
+                        msg = Some(format!("copied {} chars", text.chars().count()));
+                    }
+                    exit_copy(&mut term);
+                }
+                KeyCode::Char('Y') => {
+                    // Yank the current line.
+                    let p = term.vi_mode_cursor.point;
+                    let mut s = Selection::new(SelectionType::Lines, p, Side::Left);
+                    s.include_all();
+                    term.selection = Some(s);
+                    if let Some(text) = term.selection_to_string() {
+                        clipboard_set(&text);
+                        msg = Some("copied line".to_string());
+                    }
+                    exit_copy(&mut term);
+                }
+                KeyCode::Char('/') => prompt = Some((PromptKind::SearchForward, "search ↓")),
+                KeyCode::Char('?') => prompt = Some((PromptKind::SearchBackward, "search ↑")),
+                KeyCode::Char('n') | KeyCode::Char('N') => {
+                    let fwd = key.code == KeyCode::Char('n');
+                    if let Some((pat, re)) = pane.search.as_mut() {
+                        if !search_jump(&mut term, re, fwd) {
+                            msg = Some(format!("pattern not found: {pat}"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        drop(term);
+        if let Some(m) = msg {
+            self.message(cid, m);
+        }
+        if let Some((kind, label)) = prompt {
+            self.open_prompt(cid, kind, label, String::new());
+        }
+        self.mark_pane_dirty(pid);
+        if let Some(c) = self.clients.get_mut(&cid) {
+            c.dirty = true;
+        }
+    }
+
+    pub(super) fn copy_search_start(&mut self, cid: u64, pat: &str, forward: bool) {
+        if pat.is_empty() {
+            return;
+        }
+        let Some(sid) = self.client_session(cid) else { return };
+        let Some(pid) = self.focused(sid) else { return };
+        let Some(pane) = self.panes.get_mut(&pid) else { return };
+        let mut re = match RegexSearch::new(pat) {
+            Ok(r) => r,
+            Err(e) => return self.message(cid, format!("bad regex: {e}")),
+        };
+        let found = {
+            let mut term = pane.term.lock();
+            search_jump(&mut term, &mut re, forward)
+        };
+        pane.search = Some((pat.to_string(), re));
+        if !found {
+            self.message(cid, format!("pattern not found: {pat}"));
+        }
+        self.mark_pane_dirty(pid);
+    }
+}

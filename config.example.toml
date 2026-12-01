@@ -1,0 +1,78 @@
+# rgvaterm config — copy to ~/.config/rgvaterm/config.toml
+# Reload live with <prefix> r.
+
+# Any Ghostty theme name works (looked up in ~/.config/rgvaterm/themes,
+# ~/.config/ghostty/themes and Ghostty.app's bundled themes),
+# or the built-ins "rgva-dark" / "rgva-light".
+theme = "rgva-dark"
+# shell = "/bin/zsh"
+scrollback = 10000
+option_as_alt = true
+
+[font]
+# path = "~/Library/Fonts/JetBrainsMonoNerdFont-Regular.ttf"
+# bold_path = "~/Library/Fonts/JetBrainsMonoNerdFont-Bold.ttf"
+# fallback = ["/System/Library/Fonts/Apple Symbols.ttf"]
+size = 14
+line_height = 1.2
+
+[window]
+padding = 6
+width = 1200
+height = 760
+decorations = "full"          # "full" | "none" (no frame)
+titlebar = "native"           # macOS: "native" | "transparent" (bg + blur under the title bar) | "hidden"
+# titlebar_inset = 28         # points kept free under a transparent title bar
+background_opacity = 1.0      # e.g. 0.97 — default background only; text stays opaque
+background_blur = 0           # blur radius behind a translucent window, e.g. 65
+
+[keys]
+prefix = "C-a"
+# Bindings after the prefix (merged over the defaults; "none" unbinds):
+[keys.bindings]
+# "|" = "split-right"
+# "-" = "split-down"
+# "C-a" = "last-window"
+# Bindings that work without the prefix:
+[keys.global]
+# "M-h" = "focus-left"
+# "M-l" = "focus-right"
+# "M-j" = "focus-down"
+# "M-k" = "focus-up"
+# "M-a" = "agents"
+
+[status]
+position = "bottom"     # "bottom" | "top"
+window_list = "center"  # "left" | "center" (absolute centre) | "right"
+show_session = true
+
+# Plugins: shell commands; the first line of output goes into the bar.
+[[status.left]]
+command = "git -C \"$HOME\" branch --show-current 2>/dev/null"
+interval = 10
+format = " {}"
+
+[[status.right]]
+command = "pmset -g batt | grep -o '[0-9]*%'"
+interval = 60
+format = "bat {}"
+
+[[status.right]]
+command = "date '+%a %H:%M'"
+interval = 15
+
+[agents]
+sounds = true
+sound_ask = "/System/Library/Sounds/Glass.aiff"
+sound_done = "/System/Library/Sounds/Hero.aiff"
+icon_ask = "?"
+icon_done = "✓"
+icon_busy = "●"
+
+[floating]
+width = 80   # percent
+height = 80
+
+[persistence]
+enabled = true
+interval = 30  # seconds between autosaves

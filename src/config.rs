@@ -1,0 +1,417 @@
+//! Configuration loaded from `~/.config/rgvaterm/config.toml`.
+
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub font: FontConfig,
+    pub theme: String,
+    pub shell: Option<String>,
+    pub scrollback: usize,
+    /// macOS Option as Alt: true / false / "left" / "right" (like Ghostty).
+    pub option_as_alt: OptionAsAlt,
+    /// Number shown for the first window (tmux `base-index`).
+    pub base_index: usize,
+    pub keys: KeyConfig,
+    pub status: StatusConfig,
+    pub colors: UiColors,
+    pub agents: AgentConfig,
+    pub floating: FloatingConfig,
+    pub persistence: PersistenceConfig,
+    pub window: WindowConfig,
+    /// Named popups: `[popups.NAME]`, opened with the action `popup:NAME`.
+    pub popups: HashMap<String, PopupConfig>,
+    /// Named commands: `[commands.NAME]`, run with the action `command:NAME`.
+    pub commands: HashMap<String, CommandConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            font: FontConfig::default(),
+            theme: "rgva-dark".into(),
+            shell: None,
+            scrollback: 10_000,
+            option_as_alt: OptionAsAlt::Bool(true),
+            base_index: 1,
+            keys: KeyConfig::default(),
+            status: StatusConfig::default(),
+            colors: UiColors::default(),
+            agents: AgentConfig::default(),
+            floating: FloatingConfig::default(),
+            persistence: PersistenceConfig::default(),
+            window: WindowConfig::default(),
+            popups: HashMap::new(),
+            commands: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum OptionAsAlt {
+    Bool(bool),
+    Side(String),
+}
+
+impl OptionAsAlt {
+    /// (left option is alt, right option is alt)
+    pub fn sides(&self) -> (bool, bool) {
+        match self {
+            OptionAsAlt::Bool(b) => (*b, *b),
+            OptionAsAlt::Side(s) => match s.as_str() {
+                "left" => (true, false),
+                "right" => (false, true),
+                "none" | "false" => (false, false),
+                _ => (true, true),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct FontConfig {
+    /// Path to a .ttf/.otf/.ttc file (append `#N` for a collection index).
+    /// Empty = auto-detect a system monospace font.
+    pub path: Option<String>,
+    pub bold_path: Option<String>,
+    pub italic_path: Option<String>,
+    pub fallback: Vec<String>,
+    pub size: f32,
+    pub line_height: f32,
+}
+
+impl Default for FontConfig {
+    fn default() -> Self {
+        Self { path: None, bold_path: None, italic_path: None, fallback: vec![], size: 14.0, line_height: 1.2 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct WindowConfig {
+    pub padding: f32,
+    pub width: u32,
+    pub height: u32,
+    /// "full" | "none" (no frame at all)
+    pub decorations: String,
+    /// macOS title bar: "native" | "transparent" (background + blur continue under
+    /// it, content starts below the traffic lights) | "hidden" (no title bar/buttons).
+    pub titlebar: String,
+    /// Points reserved at the top for the transparent title bar (default 28).
+    pub titlebar_inset: Option<f32>,
+    /// 0.0–1.0; applies to the default background only (like Ghostty).
+    pub background_opacity: f32,
+    /// Blur radius behind a translucent window (Ghostty `background-blur`); 0 = off.
+    pub background_blur: u32,
+    /// OS window title. Placeholders: {session} {window} {index}
+    pub title: String,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            padding: 6.0,
+            width: 1200,
+            height: 760,
+            decorations: "full".into(),
+            titlebar: "native".into(),
+            titlebar_inset: None,
+            background_opacity: 1.0,
+            background_blur: 0,
+            title: "{session} · {window}".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct KeyConfig {
+    /// e.g. "C-a", "C-b", "C-space", "M-a"
+    pub prefix: String,
+    /// key (after prefix) -> action, e.g. `"|" = "split-right"`. Merged over defaults;
+    /// `"none"` unbinds a default.
+    pub bindings: HashMap<String, String>,
+    /// keys that work WITHOUT the prefix, e.g. `"C-h" = "navigate-left"`.
+    pub global: HashMap<String, String>,
+    /// Drop all default prefix bindings (only `bindings` apply).
+    pub no_defaults: bool,
+    /// Prefix keys that can be repeated without pressing the prefix again (tmux `bind -r`).
+    pub repeat: Vec<String>,
+    /// Milliseconds a repeatable key stays active (tmux `repeat-time`).
+    pub repeat_time: u64,
+}
+
+impl Default for KeyConfig {
+    fn default() -> Self {
+        Self {
+            prefix: "C-a".into(),
+            bindings: HashMap::new(),
+            global: HashMap::new(),
+            no_defaults: false,
+            repeat: vec![],
+            repeat_time: 500,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct StatusConfig {
+    pub position: String, // "bottom" | "top"
+    pub window_list: Align,
+    pub left: Vec<PluginConfig>,
+    pub right: Vec<PluginConfig>,
+    pub show_session: bool,
+    /// Window label formats. Placeholders: {index} {name}
+    pub window_format: String,
+    pub window_current_format: String,
+    pub window_current_bold: bool,
+    /// Text drawn between plugins on the same side.
+    pub separator: String,
+    /// Window name source: "process" (foreground command, like tmux) or "title" (OSC title).
+    pub window_name: String,
+}
+
+impl Default for StatusConfig {
+    fn default() -> Self {
+        Self {
+            position: "bottom".into(),
+            window_list: Align::Center,
+            left: vec![],
+            right: vec![PluginConfig {
+                command: "date '+%H:%M'".into(),
+                interval: 15,
+                format: None,
+                fg: None,
+                bold: false,
+            }],
+            show_session: true,
+            window_format: "{index}:{name}".into(),
+            window_current_format: "{index}:{name}".into(),
+            window_current_bold: true,
+            separator: String::new(),
+            window_name: "process".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PluginConfig {
+    /// Shell command; its first output line is shown in the bar.
+    pub command: String,
+    /// Refresh interval in seconds.
+    #[serde(default = "default_interval")]
+    pub interval: u64,
+    /// Optional format with `{}` replaced by the output.
+    pub format: Option<String>,
+    /// Text color ("#rrggbb"); defaults to the muted UI color.
+    pub fg: Option<String>,
+    #[serde(default)]
+    pub bold: bool,
+}
+
+fn default_interval() -> u64 {
+    5
+}
+
+/// UI color tokens. Each is "#rrggbb", "default" (terminal background) or unset
+/// (derived from the theme).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct UiColors {
+    pub accent: Option<String>,
+    pub bar_bg: Option<String>,
+    pub bar_fg: Option<String>,
+    pub muted: Option<String>,
+    pub border: Option<String>,
+    pub border_active: Option<String>,
+    pub popup_border: Option<String>,
+    pub menu_bg: Option<String>,
+    pub window_fg: Option<String>,
+    pub window_bg: Option<String>,
+    pub window_current_fg: Option<String>,
+    pub window_current_bg: Option<String>,
+    pub ask: Option<String>,
+    pub done: Option<String>,
+    pub busy: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AgentConfig {
+    pub sounds: bool,
+    pub sound_ask: String,
+    pub sound_done: String,
+    pub icon_ask: String,
+    pub icon_done: String,
+    pub icon_busy: String,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            sounds: true,
+            sound_ask: "/System/Library/Sounds/Glass.aiff".into(),
+            sound_done: "/System/Library/Sounds/Hero.aiff".into(),
+            icon_ask: "?".into(),
+            icon_done: "✓".into(),
+            icon_busy: "●".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct FloatingConfig {
+    /// Percent of the screen.
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Default for FloatingConfig {
+    fn default() -> Self {
+        Self { width: 80, height: 80 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct PopupConfig {
+    /// Command to run; empty = your shell. The popup closes when it exits.
+    pub command: String,
+    /// "pane" = the focused pane's directory, or a path (`~` allowed).
+    pub cwd: String,
+    /// Percent of the screen.
+    pub width: u16,
+    pub height: u16,
+    pub title: Option<String>,
+}
+
+impl Default for PopupConfig {
+    fn default() -> Self {
+        Self { command: String::new(), cwd: "pane".into(), width: 80, height: 80, title: None }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct CommandConfig {
+    /// Asked in order; answers become {1}, {2}, ... (shell-quoted).
+    pub prompts: Vec<String>,
+    /// Shell command run in the focused pane's directory. Placeholders:
+    /// {1}..{9}, {pane_cwd}, {session}, {window} — all shell-quoted.
+    pub run: String,
+    /// Shown in the key list.
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct PersistenceConfig {
+    /// Save layouts to disk and restore them when the server starts fresh.
+    pub enabled: bool,
+    /// Seconds between autosaves.
+    pub interval: u64,
+    /// Save visible pane text and replay it on restore (tmux-resurrect
+    /// `@resurrect-capture-pane-contents`).
+    pub capture_contents: bool,
+    /// Lines of history saved per pane when capturing contents.
+    pub capture_lines: usize,
+    /// Foreground programs re-launched on restore (tmux-resurrect defaults).
+    pub restore_programs: Vec<String>,
+}
+
+impl Default for PersistenceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval: 30,
+            capture_contents: true,
+            capture_lines: 300,
+            restore_programs: ["vi", "vim", "nvim", "emacs", "man", "less", "more", "tail", "top", "htop"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        }
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
+        return PathBuf::from(x).join("rgvaterm");
+    }
+    dirs::home_dir().unwrap_or_default().join(".config").join("rgvaterm")
+}
+
+pub fn state_dir() -> PathBuf {
+    if let Ok(x) = std::env::var("XDG_STATE_HOME") {
+        return PathBuf::from(x).join("rgvaterm");
+    }
+    dirs::home_dir().unwrap_or_default().join(".local").join("state").join("rgvaterm")
+}
+
+pub fn expand_tilde(p: &str) -> PathBuf {
+    match p.strip_prefix("~") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            dirs::home_dir().unwrap_or_default().join(rest.trim_start_matches('/'))
+        }
+        _ => PathBuf::from(p),
+    }
+}
+
+impl WindowConfig {
+    pub fn titlebar_style(&self) -> &str {
+        // Older configs used decorations = "transparent".
+        if self.decorations == "transparent" { "transparent" } else { self.titlebar.as_str() }
+    }
+    pub fn opacity(&self) -> f32 {
+        self.background_opacity.clamp(0.0, 1.0)
+    }
+}
+
+impl Config {
+    pub fn load() -> Config {
+        Self::try_load().unwrap_or_else(|e| {
+            log::error!("{e}");
+            Config::default()
+        })
+    }
+
+    pub fn try_load() -> Result<Config, String> {
+        let path = config_dir().join("config.toml");
+        match std::fs::read_to_string(&path) {
+            Ok(s) => toml::from_str(&s).map_err(|e| format!("config error in {}: {e}", path.display())),
+            Err(_) => Ok(Config::default()),
+        }
+    }
+
+    pub fn shell(&self) -> String {
+        self.shell
+            .clone()
+            .or_else(|| std::env::var("SHELL").ok())
+            .unwrap_or_else(|| "/bin/zsh".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn example_config_parses() {
+        let c: super::Config = toml::from_str(include_str!("../config.example.toml")).unwrap();
+        assert_eq!(c.keys.prefix, "C-a");
+        assert_eq!(c.status.window_list, super::Align::Center);
+    }
+}
