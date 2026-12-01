@@ -1,10 +1,10 @@
-# rgvaterm config — copy to ~/.config/rgvaterm/config.toml
+# thermic config — copy to ~/.config/thermic/config.toml
 # Reload live with <prefix> r.
 
-# Any Ghostty theme name works (looked up in ~/.config/rgvaterm/themes,
+# Any Ghostty theme name works (looked up in ~/.config/thermic/themes,
 # ~/.config/ghostty/themes and Ghostty.app's bundled themes),
-# or the built-ins "rgva-dark" / "rgva-light".
-theme = "rgva-dark"
+# or the built-ins "thermic-dark" / "thermic-light".
+theme = "thermic-dark"
 # shell = "/bin/zsh"
 scrollback = 10000
 option_as_alt = true
@@ -68,6 +68,7 @@ sound_done = "/System/Library/Sounds/Hero.aiff"
 icon_ask = "?"
 icon_done = "✓"
 icon_busy = "●"
+icon_bell = "\uf0f3"   # Nerd Font bell; any text works ("!" "bell")
 
 [floating]
 width = 80   # percent

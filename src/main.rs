@@ -9,7 +9,7 @@ use protocol::{AgentState, ClientMsg, ServerMsg};
 use std::os::unix::net::UnixStream;
 
 #[derive(Parser)]
-#[command(name = "rgvaterm", version, about = "A fast, keyboard-first terminal with built-in multiplexing")]
+#[command(name = "thermic", version, about = "A fast, keyboard-first terminal with built-in multiplexing")]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -33,7 +33,7 @@ enum Cmd {
     Notify {
         #[arg(long, value_parser = ["ask", "idle", "busy", "done", "stop", "waiting", "off"])]
         state: String,
-        /// Pane id (defaults to $RGVATERM_PANE).
+        /// Pane id (defaults to $THERMIC_PANE).
         #[arg(long)]
         pane: Option<u64>,
     },
@@ -54,7 +54,7 @@ enum Cmd {
         /// left, right, up, down or last; omit to only print the focused pane.
         #[arg(value_parser = ["left", "right", "up", "down", "last"])]
         dir: Option<String>,
-        /// Pane id (defaults to $RGVATERM_PANE).
+        /// Pane id (defaults to $THERMIC_PANE).
         #[arg(long)]
         pane: Option<u64>,
     },
@@ -150,8 +150,8 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Attach { session }) => client::run(session),
         Some(Cmd::Server { foreground }) => server::run(foreground),
         Some(Cmd::Notify { state, pane }) => {
-            let Some(pane) = pane.or_else(|| std::env::var("RGVATERM_PANE").ok().and_then(|p| p.parse().ok())) else {
-                // Not inside rgvaterm: silently succeed so agent hooks never fail.
+            let Some(pane) = pane.or_else(|| std::env::var("THERMIC_PANE").ok().and_then(|p| p.parse().ok())) else {
+                // Not inside thermic: silently succeed so agent hooks never fail.
                 return Ok(());
             };
             if state == "off" {
@@ -167,7 +167,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Cmd::NewWindow { cwd, name, command }) => {
-            let pane = std::env::var("RGVATERM_PANE").ok().and_then(|p| p.parse().ok());
+            let pane = std::env::var("THERMIC_PANE").ok().and_then(|p| p.parse().ok());
             let cwd = cwd.or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()));
             oneshot(ClientMsg::NewWindow { pane, cwd, name, command })
                 .map_err(|_| anyhow::anyhow!("no server running"))?;
@@ -175,8 +175,8 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Focus { dir, pane }) => {
             let pane = pane
-                .or_else(|| std::env::var("RGVATERM_PANE").ok().and_then(|p| p.parse().ok()))
-                .ok_or_else(|| anyhow::anyhow!("not inside rgvaterm (no $RGVATERM_PANE)"))?;
+                .or_else(|| std::env::var("THERMIC_PANE").ok().and_then(|p| p.parse().ok()))
+                .ok_or_else(|| anyhow::anyhow!("not inside thermic (no $THERMIC_PANE)"))?;
             match oneshot(ClientMsg::Focus { pane, dir }) {
                 Ok(Some(ServerMsg::Focused { pane, zoomed })) => {
                     println!("{pane}{}", if zoomed { " zoomed" } else { "" });
@@ -201,7 +201,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Capture { cols, rows, session, send, wait }) => capture(cols, rows, session, send, wait),
         Some(Cmd::Themes) => {
-            let mut names = vec!["rgva-dark".to_string(), "rgva-light".to_string()];
+            let mut names = vec!["thermic-dark".to_string(), "thermic-light".to_string()];
             for dir in theme::Theme::dirs() {
                 if let Ok(rd) = std::fs::read_dir(&dir) {
                     names.extend(rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()));

@@ -9,7 +9,7 @@
 //! selection-background = #373b41
 //! selection-foreground = #c5c8c6
 //! ```
-//! Lookup order for `theme = "name"`: `~/.config/rgvaterm/themes/name`,
+//! Lookup order for `theme = "name"`: `~/.config/thermic/themes/name`,
 //! Ghostty's bundled themes, then built-ins.
 
 use serde::{Deserialize, Serialize};
@@ -97,7 +97,7 @@ fn xterm_256(base16: &[&str; 16]) -> [Rgb; 256] {
 impl Theme {
     pub fn builtin(name: &str) -> Option<Theme> {
         match name {
-            "rgva-dark" => Some(Theme {
+            "thermic-dark" => Some(Theme {
                 palette: xterm_256(&DARK_16),
                 background: Rgb::parse("#1a1b26").unwrap(),
                 foreground: Rgb::parse("#c0caf5").unwrap(),
@@ -106,7 +106,7 @@ impl Theme {
                 selection_fg: None,
                 ui: Ui::default(),
             }),
-            "rgva-light" => Some(Theme {
+            "thermic-light" => Some(Theme {
                 palette: xterm_256(&LIGHT_16),
                 background: Rgb::parse("#e1e2e7").unwrap(),
                 foreground: Rgb::parse("#3760bf").unwrap(),
@@ -140,13 +140,13 @@ impl Theme {
             }
         }
         Self::builtin(name).unwrap_or_else(|| {
-            log::warn!("theme '{name}' not found, using rgva-dark");
-            Self::builtin("rgva-dark").unwrap()
+            log::warn!("theme '{name}' not found, using thermic-dark");
+            Self::builtin("thermic-dark").unwrap()
         })
     }
 
     pub fn parse_ghostty(src: &str) -> Theme {
-        let mut t = Self::builtin("rgva-dark").unwrap();
+        let mut t = Self::builtin("thermic-dark").unwrap();
         for line in src.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {

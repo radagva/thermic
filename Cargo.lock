@@ -1765,32 +1765,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
-name = "rgvaterm"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "bincode",
- "bytemuck",
- "clap",
- "crossbeam-channel",
- "dirs",
- "env_logger",
- "fontdue",
- "libc",
- "log",
- "objc2 0.5.3",
- "pollster",
- "serde",
- "serde_json",
- "toml",
- "ttf-parser",
- "unicode-width",
- "wgpu",
- "winit",
-]
-
-[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2093,6 +2067,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "thermic"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "bincode",
+ "bytemuck",
+ "clap",
+ "crossbeam-channel",
+ "dirs",
+ "env_logger",
+ "fontdue",
+ "libc",
+ "log",
+ "objc2 0.5.3",
+ "pollster",
+ "serde",
+ "serde_json",
+ "toml",
+ "ttf-parser",
+ "unicode-width",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

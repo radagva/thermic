@@ -45,7 +45,7 @@ pub fn connect_or_spawn() -> anyhow::Result<UnixStream> {
             return Ok(s);
         }
     }
-    anyhow::bail!("server did not start (see ~/.local/state/rgvaterm/server.log)")
+    anyhow::bail!("server did not start (see ~/.local/state/thermic/server.log)")
 }
 
 fn open_new_window() {
@@ -337,7 +337,7 @@ impl ApplicationHandler<UserEv> for App {
             return;
         }
         let mut attrs = Window::default_attributes()
-            .with_title("rgvaterm")
+            .with_title("thermic")
             .with_inner_size(winit::dpi::LogicalSize::new(self.cfg.window.width, self.cfg.window.height));
         if self.cfg.window.decorations == "none" {
             attrs = attrs.with_decorations(false);
@@ -385,7 +385,7 @@ impl ApplicationHandler<UserEv> for App {
         match Renderer::new(window, &self.cfg, self.font_size) {
             Ok(r) => self.renderer = Some(r),
             Err(e) => {
-                eprintln!("rgvaterm: renderer init failed: {e}");
+                eprintln!("thermic: renderer init failed: {e}");
                 el.exit();
                 return;
             }
@@ -408,6 +408,7 @@ impl ApplicationHandler<UserEv> for App {
                 self.set_font_size(size);
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m,
+            WindowEvent::Focused(f) => self.send(ClientMsg::WindowFocus(f)),
             WindowEvent::CursorMoved { position, .. } => self.pointer = (position.x, position.y),
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let Some(r) = &self.renderer else { return };

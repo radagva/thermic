@@ -236,19 +236,14 @@ impl Server {
         // ---- right: right plugins + global agent summary
         let mut right = self.plugin_segs(&plugins.1, &st.right, bar);
         drop(plugins);
-        let (mut asks, mut dones) = (0, 0);
-        for p in self.panes.values() {
-            match self.pane_badge(p) {
-                Some(Badge::Ask) => asks += 1,
-                Some(Badge::Done) => dones += 1,
-                _ => {}
-            }
-        }
-        if asks > 0 {
-            right.push(seg(format!(" {} {asks} ", self.cfg.agents.icon_ask), th.background, th.ui_ask(), F_BOLD));
-        }
-        if dones > 0 {
-            right.push(seg(format!(" {} {dones} ", self.cfg.agents.icon_done), th.background, th.ui_done(), F_BOLD));
+        let unseen = self.panes.values().filter(|p| p.agent_unseen);
+        let (n, ask) = unseen.fold((0, false), |(n, a), p| (n + 1, a || p.agent == Some(AgentState::Ask)));
+        let bell = &self.cfg.agents.icon_bell;
+        if n == 0 {
+            right.push(seg(format!(" {bell} "), muted, bar, 0));
+        } else {
+            let bg = if ask { th.ui_ask() } else { th.ui_done() };
+            right.push(seg(format!(" {bell} {n} "), th.background, bg, F_BOLD));
         }
 
         let rw = segs_width(&right);
@@ -351,6 +346,34 @@ impl Server {
         }
     }
 
+    /// Agent panes matching `keep` everywhere (windows, floating panes, popups), with a location label.
+    fn agent_rows(&self, keep: impl Fn(&Pane) -> bool) -> Vec<(&Pane, String, Target)> {
+        let base = self.cfg.base_index;
+        let ok = |p: &&Pane| p.agent.is_some() && keep(p);
+        let mut rows = vec![];
+        for s in &self.sessions {
+            for (i, w) in s.windows.iter().enumerate() {
+                for pid in w.root.panes() {
+                    let Some(p) = self.panes.get(&pid).filter(ok) else { continue };
+                    let label = format!("{} › {}:{} · {}", s.name, i + base, self.window_name(w), pane_label(p));
+                    rows.push((p, label, Target::Pane(s.id, w.id, pid)));
+                }
+            }
+            if let Some(p) = s.floating.and_then(|f| self.panes.get(&f)).filter(ok) {
+                let label = format!("{} › floating · {}", s.name, pane_label(p));
+                rows.push((p, label, Target::Pane(s.id, 0, p.id)));
+            }
+        }
+        // Popups are global (not tied to one session).
+        let mut names: Vec<&String> = self.popups.keys().collect();
+        names.sort();
+        for name in names {
+            let Some(p) = self.panes.get(&self.popups[name]).filter(ok) else { continue };
+            rows.push((p, format!("popup {name} · {}", pane_label(p)), Target::Popup(name.clone())));
+        }
+        rows
+    }
+
     fn item(depth: u8, label: impl Into<String>, badge: Option<(String, Rgb)>, target: Target) -> Item {
         Item { depth, label: label.into(), badge, target, header: false }
     }
@@ -426,34 +449,24 @@ impl Server {
                     Some(Badge::Busy) => 2,
                     None => 3,
                 };
-                let mut rows = vec![];
-                for s in &self.sessions {
-                    for (i, w) in s.windows.iter().enumerate() {
-                        for pid in w.root.panes() {
-                            let Some(p) = self.panes.get(&pid).filter(|p| p.agent.is_some()) else { continue };
-                            let label = format!("{} › {}:{} · {}", s.name, i + base, self.window_name(w), pane_label(p));
-                            rows.push((rank(p), label, self.state_label(p), Target::Pane(s.id, w.id, pid)));
-                        }
-                    }
-                    if let Some(p) = s.floating.and_then(|f| self.panes.get(&f)).filter(|p| p.agent.is_some()) {
-                        let label = format!("{} › floating · {}", s.name, pane_label(p));
-                        rows.push((rank(p), label, self.state_label(p), Target::Pane(s.id, 0, p.id)));
-                    }
-                }
-                // Popups are global (not tied to one session).
-                let mut names: Vec<&String> = self.popups.keys().collect();
-                names.sort();
-                for name in names {
-                    let Some(p) = self.panes.get(&self.popups[name]).filter(|p| p.agent.is_some()) else { continue };
-                    let label = format!("popup {name} · {}", pane_label(p));
-                    rows.push((rank(p), label, self.state_label(p), Target::Popup(name.clone())));
-                }
-                rows.sort_by_key(|r| r.0);
-                for (_, label, st, target) in rows {
-                    items.push(Self::item(0, label, Some(st), target));
+                let mut rows = self.agent_rows(|_| true);
+                rows.sort_by_key(|r| rank(r.0));
+                for (p, label, target) in rows {
+                    items.push(Self::item(0, label, Some(self.state_label(p)), target));
                 }
                 if items.is_empty() {
                     items.push(Self::item(0, "no agents reporting — see README: agent hooks", None, Target::None));
+                }
+            }
+            OverlayKind::Notifications => {
+                // Newest first.
+                let mut rows = self.agent_rows(|p| p.agent_unseen);
+                rows.sort_by_key(|r| std::cmp::Reverse(r.0.agent_since));
+                for (p, label, target) in rows {
+                    items.push(Self::item(0, label, Some(self.state_label(p)), target));
+                }
+                if items.is_empty() {
+                    items.push(Self::item(0, "no notifications", None, Target::None));
                 }
             }
             OverlayKind::Help => {
@@ -508,6 +521,7 @@ impl Server {
             OverlayKind::Sessions => "sessions",
             OverlayKind::Tree => "sessions / windows",
             OverlayKind::Agents => "agents",
+            OverlayKind::Notifications => "notifications",
             OverlayKind::Help => "shortcuts",
         };
         Overlay { kind, title: title.into(), items, sel, filter: String::new(), filtering: false }
@@ -585,6 +599,7 @@ impl Server {
         }
         let hint = match o.kind {
             OverlayKind::Help => "j/k move · / filter · enter run · q close",
+            OverlayKind::Notifications => "j/k move · enter focus · x dismiss · X clear all · q close",
             _ => "j/k move · / filter · enter open · x kill · q close",
         };
         cv.text(r.x + 2, r.bottom() - 1, &format!(" {hint} "), th.ui_muted(), bg, 0, r.right() - 1);
@@ -651,6 +666,27 @@ impl Server {
                 }
                 self.goto_target(cid, t);
             }
+            KeyCode::Char(ch @ ('x' | 'X')) if o.kind == OverlayKind::Notifications => {
+                let sel = o.sel;
+                let target = target_at(o, sel);
+                for p in self.panes.values_mut() {
+                    let hit = match &target {
+                        _ if ch == 'X' => true,
+                        Target::Pane(_, _, pid) => p.id == *pid,
+                        Target::Popup(name) => self.popups.get(name) == Some(&p.id),
+                        _ => false,
+                    };
+                    if hit {
+                        p.agent_unseen = false;
+                    }
+                }
+                let mut o = self.build_overlay(OverlayKind::Notifications, sid);
+                o.sel = sel.min(o.items.len().saturating_sub(1));
+                if let Some(c) = self.clients.get_mut(&cid) {
+                    c.overlay = Some(o);
+                }
+                self.mark_all();
+            }
             KeyCode::Char('x') if o.kind != OverlayKind::Help => {
                 let t = target_at(o, o.sel);
                 let kind = o.kind;
@@ -695,9 +731,7 @@ impl Server {
                     self.toggle_popup(cid, sid, &name);
                 }
                 if let Some(p) = self.popups.get(&name).and_then(|p| self.panes.get_mut(p)) {
-                    if p.agent != Some(AgentState::Ask) {
-                        p.agent_unseen = false;
-                    }
+                    p.agent_unseen = false;
                 }
                 return self.mark_all();
             }
@@ -733,9 +767,7 @@ impl Server {
         }
         self.switch_session(cid, sid);
         if let Some(p) = pid.and_then(|p| self.panes.get_mut(&p)) {
-            if p.agent != Some(AgentState::Ask) {
-                p.agent_unseen = false;
-            }
+            p.agent_unseen = false;
         }
         self.mark_all();
     }

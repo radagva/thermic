@@ -1,4 +1,4 @@
-//! Configuration loaded from `~/.config/rgvaterm/config.toml`.
+//! Configuration loaded from `~/.config/thermic/config.toml`.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -34,7 +34,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             font: FontConfig::default(),
-            theme: "rgva-dark".into(),
+            theme: "thermic-dark".into(),
             shell: None,
             scrollback: 10_000,
             option_as_alt: OptionAsAlt::Bool(true),
@@ -264,6 +264,8 @@ pub struct UiColors {
 #[serde(default)]
 pub struct AgentConfig {
     pub sounds: bool,
+    /// Bell at the right of the status bar; counts unseen agent asks / finishes.
+    pub icon_bell: String,
     pub sound_ask: String,
     pub sound_done: String,
     pub icon_ask: String,
@@ -280,6 +282,7 @@ impl Default for AgentConfig {
             icon_ask: "?".into(),
             icon_done: "✓".into(),
             icon_busy: "●".into(),
+            icon_bell: "\u{f0f3}".into(), // Nerd Font bell
         }
     }
 }
@@ -360,18 +363,25 @@ impl Default for PersistenceConfig {
     }
 }
 
+/// `<base>/thermic`, or the pre-rename `<base>/rgvaterm` while only that one exists.
+fn app_dir(base: PathBuf) -> PathBuf {
+    let dir = base.join("thermic");
+    let legacy = base.join("rgvaterm");
+    if !dir.exists() && legacy.is_dir() { legacy } else { dir }
+}
+
 pub fn config_dir() -> PathBuf {
     if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(x).join("rgvaterm");
+        return app_dir(PathBuf::from(x));
     }
-    dirs::home_dir().unwrap_or_default().join(".config").join("rgvaterm")
+    app_dir(dirs::home_dir().unwrap_or_default().join(".config"))
 }
 
 pub fn state_dir() -> PathBuf {
     if let Ok(x) = std::env::var("XDG_STATE_HOME") {
-        return PathBuf::from(x).join("rgvaterm");
+        return app_dir(PathBuf::from(x));
     }
-    dirs::home_dir().unwrap_or_default().join(".local").join("state").join("rgvaterm")
+    app_dir(dirs::home_dir().unwrap_or_default().join(".local").join("state"))
 }
 
 pub fn expand_tilde(p: &str) -> PathBuf {

@@ -92,14 +92,14 @@ impl Pane {
         let mut env = HashMap::new();
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
-        env.insert("TERM_PROGRAM".into(), "rgvaterm".into());
+        env.insert("TERM_PROGRAM".into(), "thermic".into());
         if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
             env.insert("LANG".into(), "en_US.UTF-8".into());
         }
-        env.insert("RGVATERM_PANE".into(), id.to_string());
-        env.insert("RGVATERM_SOCKET".into(), crate::protocol::socket_path().display().to_string());
+        env.insert("THERMIC_PANE".into(), id.to_string());
+        env.insert("THERMIC_SOCKET".into(), crate::protocol::socket_path().display().to_string());
         if let Ok(exe) = std::env::current_exe() {
-            env.insert("RGVATERM_BIN".into(), exe.display().to_string());
+            env.insert("THERMIC_BIN".into(), exe.display().to_string());
         }
         let cwd = cwd.filter(|p| p.is_dir()).or_else(dirs::home_dir);
         let opts = tty::Options {

@@ -59,19 +59,21 @@ pub enum ClientMsg {
     Resize { cols: u16, rows: u16 },
     Key(Key),
     Paste(String),
-    /// From `rgvaterm notify` inside a pane.
+    /// From `thermic notify` inside a pane.
     Notify { pane: u64, state: AgentState },
     ListSessions,
     KillServer,
-    /// From `rgvaterm new-window` (e.g. inside a custom command).
+    /// From `thermic new-window` (e.g. inside a custom command).
     NewWindow { pane: Option<u64>, cwd: Option<String>, name: Option<String>, command: Option<String> },
     /// Agent session ended: clear the pane's marker.
     NotifyOff { pane: u64 },
     /// Mouse wheel / trackpad over grid cell (col, row); lines > 0 scrolls up (into history).
     Scroll { col: u16, row: u16, lines: i32 },
-    /// From `rgvaterm focus` inside a pane: move focus in that pane's session
+    /// From `thermic focus` inside a pane: move focus in that pane's session
     /// (`left` `right` `up` `down` `last`), or just report it when `dir` is None.
     Focus { pane: u64, dir: Option<String> },
+    /// GUI window gained (true) or lost (false) OS focus.
+    WindowFocus(bool),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -153,11 +155,11 @@ pub fn app_bundle() -> Option<PathBuf> {
 }
 
 pub fn socket_path() -> PathBuf {
-    if let Ok(p) = std::env::var("RGVATERM_SOCKET") {
+    if let Ok(p) = std::env::var("THERMIC_SOCKET") {
         return PathBuf::from(p);
     }
     let uid = unsafe { libc::getuid() };
-    PathBuf::from(user_temp_dir()).join(format!("rgvaterm-{uid}")).join("default.sock")
+    PathBuf::from(user_temp_dir()).join(format!("thermic-{uid}")).join("default.sock")
 }
 
 /// Per-user temp dir. On macOS ask the OS directly so the .app (launched by

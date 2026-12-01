@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the rgvaterm app icon (1024x1024 PNG) with no dependencies.
+"""Render the thermic app icon (1024x1024 PNG) with no dependencies.
 
 Flat dark tile, a `>_` prompt in the accent color, and a small amber dot
 (an agent asking for input). Shapes are signed-distance fields, so edges

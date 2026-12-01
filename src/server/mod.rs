@@ -1,4 +1,4 @@
-//! The rgvaterm server: owns sessions, windows, panes (PTYs) and composes
+//! The thermic server: owns sessions, windows, panes (PTYs) and composes
 //! each client's screen. Clients are thin renderers that forward keys.
 
 pub mod canvas;
@@ -85,6 +85,7 @@ pub enum OverlayKind {
     Sessions,
     Tree,
     Agents,
+    Notifications,
     Help,
 }
 
@@ -168,6 +169,8 @@ pub struct Client {
     pub message: Option<(String, Instant)>,
     pub pending_g: bool,
     pub dirty: bool,
+    /// The GUI window has OS focus (assumed until it reports otherwise).
+    pub window_focused: bool,
     last: Option<Vec<Cell>>,
     last_cursor: (u16, u16, CursorShape),
     last_title: String,
@@ -241,6 +244,35 @@ pub fn spawn_sound(path: &str) {
         .spawn();
 }
 
+/// Bytes that scroll a full-screen app by `lines` (> 0 = up) at pane cell (x, y), 1-based:
+/// wheel events when it asked for the mouse, arrow keys on a plain alternate screen.
+/// None when the terminal's own scrollback should move instead.
+pub fn app_scroll_bytes(mode: TermMode, x: u16, y: u16, lines: i32) -> Option<Vec<u8>> {
+    let n = lines.unsigned_abs().min(200) as usize;
+    if mode.intersects(TermMode::MOUSE_MODE) {
+        // The app asked for mouse events (nvim mouse=a, lazygit, copilot...): send wheel buttons.
+        let button: u8 = if lines > 0 { 64 } else { 65 };
+        let one = if mode.contains(TermMode::SGR_MOUSE) {
+            format!("\x1b[<{button};{x};{y}M").into_bytes()
+        } else {
+            let enc = |v: u16| (32 + v).min(255) as u8;
+            vec![0x1b, b'[', b'M', 32 + button, enc(x), enc(y)]
+        };
+        Some(one.repeat(n))
+    } else if mode.contains(TermMode::ALT_SCREEN) {
+        // less/man/htop without mouse support: the wheel becomes arrow keys.
+        let seq: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
+            (true, true) => b"\x1bOA",
+            (true, false) => b"\x1b[A",
+            (false, true) => b"\x1bOB",
+            (false, false) => b"\x1b[B",
+        };
+        Some(seq.repeat(n))
+    } else {
+        None
+    }
+}
+
 pub fn clipboard_set(s: &str) {
     let cmd: (&str, Vec<&str>) = if cfg!(target_os = "macos") { ("pbcopy", vec![]) } else { ("wl-copy", vec![]) };
     if let Ok(mut child) = std::process::Command::new(cmd.0)
@@ -263,7 +295,7 @@ pub fn clipboard_get() -> String {
         .unwrap_or_default()
 }
 
-/// Running from rgvaterm.app: launchd gives us a bare PATH. Import
+/// Running from thermic.app: launchd gives us a bare PATH. Import
 /// PATH and friends from an interactive login shell so plugins, `run:` and
 /// `command:` see the same tools as your terminal.
 fn import_login_env() {
@@ -271,7 +303,7 @@ fn import_login_env() {
         return;
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    const M: &str = "__RGVATERM_ENV__";
+    const M: &str = "__THERMIC_ENV__";
     let script = format!("printf '{M}'; env; printf '{M}'");
     let child = std::process::Command::new(&shell)
         .args(["-l", "-i", "-c", &script])
@@ -410,7 +442,7 @@ pub fn run(foreground: bool) -> anyhow::Result<()> {
         srv.restore();
     }
     srv.start_plugins();
-    log::info!("rgvaterm server listening on {}", path.display());
+    log::info!("thermic server listening on {}", path.display());
     srv.main_loop(rx);
     if srv.cfg.persistence.enabled {
         srv.save();
@@ -482,6 +514,7 @@ impl Server {
                         message: None,
                         pending_g: false,
                         dirty: false,
+                        window_focused: true,
                         last: None,
                         last_cursor: (0, 0, CursorShape::Hidden),
                         last_title: String::new(),
@@ -641,6 +674,14 @@ impl Server {
                 }
                 self.mark_all();
                 self.reply(cid, ServerMsg::Ok);
+            }
+            ClientMsg::WindowFocus(f) => {
+                if let Some(c) = self.clients.get_mut(&cid) {
+                    c.window_focused = f;
+                }
+                if f && self.clients.get(&cid).is_some_and(|c| c.attached) {
+                    self.touch(cid);
+                }
             }
             ClientMsg::Notify { pane, state } => {
                 self.agent_notify(pane, state);
@@ -831,9 +872,7 @@ impl Server {
     fn touch_session(&mut self, sid: u64) {
         self.recent_session = Some(sid);
         if let Some(p) = self.focused(sid).and_then(|p| self.panes.get_mut(&p)) {
-            if p.agent == Some(AgentState::Idle) {
-                p.agent_unseen = false;
-            }
+            p.agent_unseen = false;
         }
     }
 
@@ -857,7 +896,7 @@ impl Server {
     }
 
     fn title_for(&self, sid: u64) -> String {
-        let Some(s) = self.session(sid) else { return "rgvaterm".into() };
+        let Some(s) = self.session(sid) else { return "thermic".into() };
         let w = s.windows.get(s.active).map(|w| self.window_name(w)).unwrap_or_default();
         self.cfg
             .window
@@ -1051,7 +1090,7 @@ impl Server {
     }
 
     fn is_focused_anywhere(&self, pid: u64) -> bool {
-        self.clients.values().any(|c| c.attached && self.focused(c.session) == Some(pid))
+        self.clients.values().any(|c| c.attached && c.window_focused && self.focused(c.session) == Some(pid))
     }
 
     fn agent_notify(&mut self, pid: u64, state: AgentState) {
@@ -1063,7 +1102,7 @@ impl Server {
         let a = &self.cfg.agents;
         match state {
             AgentState::Ask => {
-                p.agent_unseen = true;
+                p.agent_unseen = !watched;
                 if prev != Some(AgentState::Ask) && a.sounds {
                     spawn_sound(&a.sound_ask);
                 }
@@ -1199,35 +1238,15 @@ impl Server {
         let arc = p.term.clone();
         let mut term = arc.lock();
         let mode = *term.mode();
-        let n = lines.unsigned_abs().min(200) as usize;
-        let to_app: Option<Vec<u8>> = if mode.intersects(TermMode::MOUSE_MODE) {
-            // The app asked for mouse events (nvim mouse=a, lazygit...): send wheel buttons.
-            let (x, y) = (col.saturating_sub(r.x) + 1, row.saturating_sub(r.y) + 1);
-            let button: u8 = if lines > 0 { 64 } else { 65 };
-            let one = if mode.contains(TermMode::SGR_MOUSE) {
-                format!("\x1b[<{button};{x};{y}M").into_bytes()
-            } else {
-                let enc = |v: u16| (32 + v).min(255) as u8;
-                vec![0x1b, b'[', b'M', 32 + button, enc(x), enc(y)]
-            };
-            Some(one.repeat(n))
-        } else if mode.contains(TermMode::ALT_SCREEN) {
-            // less/man/htop without mouse support: the wheel becomes arrow keys.
-            let seq: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
-                (true, true) => b"\x1bOA",
-                (true, false) => b"\x1b[A",
-                (false, true) => b"\x1bOB",
-                (false, false) => b"\x1b[B",
-            };
-            Some(seq.repeat(n))
-        } else {
+        let (x, y) = (col.saturating_sub(r.x) + 1, row.saturating_sub(r.y) + 1);
+        let to_app = app_scroll_bytes(mode, x, y, lines);
+        if to_app.is_none() {
             if mode.contains(TermMode::VI) {
                 copy::vi_scroll(&mut term, lines);
             } else {
                 term.scroll_display(Scroll::Delta(lines));
             }
-            None
-        };
+        }
         drop(term);
         if let Some(bytes) = to_app {
             p.write(bytes);
@@ -1309,9 +1328,9 @@ impl Server {
             if let Some(d) = cwd {
                 c.current_dir(d);
             }
-            c.env("RGVATERM_BIN", exe).env("RGVATERM_SOCKET", sock);
+            c.env("THERMIC_BIN", exe).env("THERMIC_SOCKET", sock);
             if let Some(p) = focused {
-                c.env("RGVATERM_PANE", p.to_string());
+                c.env("THERMIC_PANE", p.to_string());
             }
             let err = match c.output() {
                 Ok(o) if o.status.success() => None,
@@ -1660,6 +1679,7 @@ impl Server {
             "choose-session" => self.open_overlay(cid, OverlayKind::Sessions),
             "choose-tree" => self.open_overlay(cid, OverlayKind::Tree),
             "agents" => self.open_overlay(cid, OverlayKind::Agents),
+            "notifications" => self.open_overlay(cid, OverlayKind::Notifications),
             "help" | "list-keys" => self.open_overlay(cid, OverlayKind::Help),
             "toggle-floating" => {
                 let has = self.session(sid).and_then(|s| s.floating);

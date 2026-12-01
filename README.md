@@ -1,4 +1,4 @@
-# rgvaterm
+# thermic
 
 A fast, flat, keyboard-first terminal for macOS, written in Rust. It combines:
 
@@ -11,7 +11,7 @@ A fast, flat, keyboard-first terminal for macOS, written in Rust. It combines:
 ## Architecture
 
 ```
-rgvaterm (GPU window, wgpu/Metal)  ──unix socket──  rgvaterm server (daemon)
+thermic (GPU window, wgpu/Metal)  ──unix socket──  thermic server (daemon)
    draws cells, sends keys                            owns PTYs + terminal emulation
                                                       (alacritty_terminal), sessions,
                                                       layout, status bar, agents
@@ -19,42 +19,42 @@ rgvaterm (GPU window, wgpu/Metal)  ──unix socket──  rgvaterm server (dae
 
 The server composes the whole screen and sends the GUI only the rows that changed.
 Closing the window detaches; your shells keep running. Layouts and working
-directories are also saved to `~/.local/state/rgvaterm/sessions.json`, and
+directories are also saved to `~/.local/state/thermic/sessions.json`, and
 restored when the server starts fresh (after a reboot, for example).
 
 ## Install
 
 ```sh
-cargo install --path .     # puts `rgvaterm` in ~/.cargo/bin
-rgvaterm                   # open a window (starts the server if needed)
-rgvaterm attach -t work    # attach to or create the session "work"
-rgvaterm ls                # list sessions
-rgvaterm kill-server       # stop everything (saves the layout first)
-rgvaterm themes            # list available themes
+cargo install --path .     # puts `thermic` in ~/.cargo/bin
+thermic                   # open a window (starts the server if needed)
+thermic attach -t work    # attach to or create the session "work"
+thermic ls                # list sessions
+thermic kill-server       # stop everything (saves the layout first)
+thermic themes            # list available themes
 ```
 
 ## macOS app
 
 ```sh
-scripts/bundle-macos.sh --install   # build rgvaterm.app and copy it to /Applications
+scripts/bundle-macos.sh --install   # build thermic.app and copy it to /Applications
 ```
 
-After that, open **rgvaterm** from Spotlight, Launchpad or the Dock.
+After that, open **thermic** from Spotlight, Launchpad or the Dock.
 - Closing the window or pressing `Cmd-Q` only detaches; your sessions keep running in the background server.
 - `Cmd-N` opens another window.
 - When the server runs from the app, it imports your login shell's `PATH`, so status plugins and `run:`/`command:` find Homebrew tools.
-- The app and the `rgvaterm` CLI (`cargo install --path .`) share the same server.
+- The app and the `thermic` CLI (`cargo install --path .`) share the same server.
 - Translucency works like Ghostty's: set `[window] background_opacity = 0.97` and `background_blur = 65`.
   - `titlebar = "transparent"` makes the title bar share that blurred background.
   - `titlebar = "hidden"` removes the title bar; you can drag the window by its background.
   - Only the default background is translucent. Text, the cursor and colored cells stay opaque.
   - `<prefix> r` applies window settings live: opacity, blur, font, padding and Option-as-Alt. Changing `titlebar` needs a new window.
 
-After rebuilding the app, run `rgvaterm kill-server` once so the new build takes over. Your layout is saved and restored.
+After rebuilding the app, run `thermic kill-server` once so the new build takes over. Your layout is saved and restored.
 
 ## Fonts and icons
 
-Set `[font] path` (plus `bold_path` / `italic_path`) to a `.ttf`/`.otf`, or `file.ttc#N` for a collection. When a character is missing from your font, rgvaterm looks in this order:
+Set `[font] path` (plus `bold_path` / `italic_path`) to a `.ttf`/`.otf`, or `file.ttc#N` for a collection. When a character is missing from your font, thermic looks in this order:
 
 1. `[font] fallback` fonts
 2. Symbols Nerd Font Mono, for prompt and editor icons (`brew install --cask font-symbols-only-nerd-font`)
@@ -86,6 +86,8 @@ The default prefix is `C-a` (set `keys.prefix`). Press `<prefix> ?` to see every
 `C-u`/`C-d`/`C-b`/`C-f`, `v` (char), `V` (line), and `C-v` (block) to select, `y` to yank to the clipboard,
 `Y` to yank the line, `/` and `?` to search with a regex, `n`/`N` to repeat the search, and `q`/`Esc` to exit.
 
+Full-screen apps on the alternate screen, such as the Copilot CLI, `less` or `htop`, keep their history to themselves, so the terminal has no scrollback for them. In copy mode on such a pane, `C-u`/`C-d`/`C-b`/`C-f`/`C-y`/`C-e`/`PageUp`/`PageDown`, and `k`/`j` at the top/bottom edge, scroll the app itself. Apps that ask for the mouse get wheel events; the others get arrow keys. You can select and yank what is on screen, but a selection doesn't follow the text while the app scrolls. Claude Code draws in the normal screen, so its chat is regular scrollback.
+
 **Mouse wheel / trackpad** scrolls the pane under the pointer:
 - In a shell, it scrolls history, and typing jumps back to the bottom.
 - Apps that ask for the mouse (nvim with `mouse=a`, lazygit) get real wheel events.
@@ -102,24 +104,26 @@ The default prefix is `C-a` (set `keys.prefix`). Press `<prefix> ?` to see every
 
 ## AI agent tracking
 
-Each pane exports `RGVATERM_PANE` and `RGVATERM_BIN`. Agents report their state with:
+Each pane exports `THERMIC_PANE` and `THERMIC_BIN`. Agents report their state with:
 
 ```sh
-rgvaterm notify --state ask    # waiting for input: plays sound_ask and shows "?"
-rgvaterm notify --state idle   # finished: plays sound_done and shows "✓" until you look at it
-rgvaterm notify --state busy   # working: shows "●"
-rgvaterm notify --state off    # agent exited: clear the marker
+thermic notify --state ask    # waiting for input: plays sound_ask and shows "?"
+thermic notify --state idle   # finished: plays sound_done and shows "✓" until you look at it
+thermic notify --state busy   # working: shows "●"
+thermic notify --state off    # agent exited: clear the marker
 ```
 
 The markers appear in several places:
 
 - next to the window name in the bar;
 - `[session?]` in the bar for *other* sessions that need you;
-- as a global `? 2  ✓ 1` counter at the right edge;
+- in the bell counter at the right edge (`<prefix> b` opens the list);
 - broken down per session, window and pane in `<prefix> w`;
 - in a list of all agents, sorted by urgency, in `<prefix> a`.
 
-Outside rgvaterm, `notify` is a silent no-op.
+A bell at the right end of the bar counts agents that asked or finished while you weren't looking at their pane (or while thermic wasn't the focused app). It turns the ask color when one of them is waiting for input. `<prefix> b` lists them, newest first: `enter` jumps to that pane, `x` dismisses one, `X` clears all. Looking at a pane also clears it. Change the glyph with `icon_bell` under `[agents]`.
+
+Outside thermic, `notify` is a silent no-op.
 
 ### Claude Code
 
@@ -128,28 +132,28 @@ Add this to `~/.claude/settings.json`:
 ```json
 {
   "hooks": {
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state ask" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state idle" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state busy" }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state busy" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "${RGVATERM_BIN:-true} notify --state off" }] }]
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "${THERMIC_BIN:-true} notify --state ask" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "${THERMIC_BIN:-true} notify --state idle" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "${THERMIC_BIN:-true} notify --state busy" }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "${THERMIC_BIN:-true} notify --state busy" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "${THERMIC_BIN:-true} notify --state off" }] }]
   }
 }
 ```
 
 ### GitHub Copilot CLI
 
-Save this as `~/.copilot/hooks/rgvaterm.json` (or `$COPILOT_HOME/hooks/`):
+Save this as `~/.copilot/hooks/thermic.json` (or `$COPILOT_HOME/hooks/`):
 
 ```json
 {
   "version": 1,
   "hooks": {
-    "notification":        [{ "type": "command", "matcher": "permission_prompt|elicitation_dialog", "bash": "${RGVATERM_BIN:-true} notify --state ask", "timeoutSec": 5 }],
-    "agentStop":           [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state idle", "timeoutSec": 5 }],
-    "userPromptSubmitted": [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state busy", "timeoutSec": 5 }],
-    "postToolUse":         [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state busy", "timeoutSec": 5 }],
-    "sessionEnd":          [{ "type": "command", "bash": "${RGVATERM_BIN:-true} notify --state off", "timeoutSec": 5 }]
+    "notification":        [{ "type": "command", "matcher": "permission_prompt|elicitation_dialog", "bash": "${THERMIC_BIN:-true} notify --state ask", "timeoutSec": 5 }],
+    "agentStop":           [{ "type": "command", "bash": "${THERMIC_BIN:-true} notify --state idle", "timeoutSec": 5 }],
+    "userPromptSubmitted": [{ "type": "command", "bash": "${THERMIC_BIN:-true} notify --state busy", "timeoutSec": 5 }],
+    "postToolUse":         [{ "type": "command", "bash": "${THERMIC_BIN:-true} notify --state busy", "timeoutSec": 5 }],
+    "sessionEnd":          [{ "type": "command", "bash": "${THERMIC_BIN:-true} notify --state off", "timeoutSec": 5 }]
   }
 }
 ```
@@ -159,7 +163,7 @@ Save this as `~/.copilot/hooks/rgvaterm.json` (or `$COPILOT_HOME/hooks/`):
 Any agent that can run a command on events works. For Codex, add this to `~/.codex/config.toml`:
 
 ```toml
-notify = ["sh", "-c", "${RGVATERM_BIN:-true} notify --state idle"]
+notify = ["sh", "-c", "${THERMIC_BIN:-true} notify --state idle"]
 ```
 
 ## Actions you can bind
@@ -173,7 +177,7 @@ Bind these in `[keys.bindings]` (after the prefix) or `[keys.global]` (no prefix
 | `command:NAME` | runs `[commands.NAME]`: asks for each of `prompts`, then runs `run` with `{1}`, `{2}`, `{pane_cwd}`, `{session}` and `{window}` (all shell-quoted) |
 | `run:CMD` | runs a shell command in the background, in the focused pane's directory |
 | `send-keys:BYTES` | sends bytes to the pane (`\e`, `\x1b`, `\r`, `\n`, `\t`), e.g. `"S-Enter" = "send-keys:\\e[13;2u"` |
-| `navigate-left/right/up/down/last` | the vim-tmux-navigator behavior: moves focus, or passes the key through when vim/nvim/fzf is in the foreground (the editor moves to rgvaterm with `rgvaterm focus left` etc. at its own edge; see `rgvaterm focus --help`) |
+| `navigate-left/right/up/down/last` | the vim-tmux-navigator behavior: moves focus, or passes the key through when vim/nvim/fzf is in the foreground (the editor moves to thermic with `thermic focus left` etc. at its own edge; see `thermic focus --help`) |
 | `move-pane-left/right/up/down` | moves the pane to a full-height or full-width edge (`tmux move-pane -f`) |
 | `focus-*`, `split-right/down`, `resize-*`, `zoom`, `equalize`, `last-pane`, `kill-pane` | panes |
 | `new-window`, `next/prev/last-window`, `select-window-N`, `rename-window`, `kill-window` | windows |
@@ -182,11 +186,11 @@ Bind these in `[keys.bindings]` (after the prefix) or `[keys.global]` (no prefix
 
 `keys.repeat = ["m"]` makes a prefix key repeatable without pressing the prefix again (tmux `bind -r`).
 
-Scripts can open windows with `rgvaterm new-window [-c DIR] [-n NAME] [COMMAND]`. Inside `run:` and `command:`, the binary is available as `$RGVATERM_BIN`.
+Scripts can open windows with `thermic new-window [-c DIR] [-n NAME] [COMMAND]`. Inside `run:` and `command:`, the binary is available as `$THERMIC_BIN`.
 
 ## Config
 
-See [`config.example.toml`](config.example.toml) and copy it to `~/.config/rgvaterm/config.toml`.
+See [`config.example.toml`](config.example.toml) and copy it to `~/.config/thermic/config.toml`.
 It covers:
 - themes, fonts, and `option_as_alt` (`true`, `"left"` or `"right"`)
 - the prefix and bindings
@@ -200,6 +204,6 @@ It covers:
 ```sh
 cargo test
 cargo run -- server --foreground                      # server with logs on stderr
-RGVATERM_SOCKET=$TMPDIR/dev.sock cargo run            # isolated instance
-rgvaterm capture --send 'key:C-a' --send '%' --wait 500   # headless screen dump (hidden debug command)
+THERMIC_SOCKET=$TMPDIR/dev.sock cargo run            # isolated instance
+thermic capture --send 'key:C-a' --send '%' --wait 500   # headless screen dump (hidden debug command)
 ```

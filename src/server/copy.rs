@@ -78,6 +78,17 @@ impl Server {
         let ctrl = key.mods.ctrl;
         let half = (pane.rows / 2).max(1) as i32;
         let full = pane.rows.max(1) as i32;
+        // Full-screen apps (copilot, less...) keep their history to themselves: scrolling past
+        // the screen asks the app to scroll, aimed at the middle of the pane.
+        let alt = term.mode().contains(TermMode::ALT_SCREEN);
+        let center = (pane.cols / 2 + 1, pane.rows / 2 + 1);
+        let mut to_app: Vec<u8> = vec![];
+        let mut scroll = |term: &mut Term<_>, lines: i32| match alt {
+            true => to_app.extend(app_scroll_bytes(*term.mode(), center.0, center.1, lines).unwrap_or_default()),
+            false => vi_scroll(term, lines),
+        };
+        let line = term.vi_mode_cursor.point.line.0;
+        let bottom = term.screen_lines() as i32 - 1;
         let mut msg = None;
         let mut prompt = None;
         let motion = |m| Some(m);
@@ -103,21 +114,25 @@ impl Server {
             KeyCode::Char('%') => motion(ViMotion::Bracket),
             _ => None,
         };
-        if let Some(m) = mv {
+        if alt && mv == Some(ViMotion::Up) && line <= 0 {
+            scroll(&mut term, 1);
+        } else if alt && mv == Some(ViMotion::Down) && line >= bottom {
+            scroll(&mut term, -1);
+        } else if let Some(m) = mv {
             term.vi_motion(m);
         } else {
             match key.code {
                 KeyCode::Named(Named::Escape) if term.selection.is_some() => term.selection = None,
                 KeyCode::Char('q') | KeyCode::Named(Named::Escape) => exit_copy(&mut term),
                 KeyCode::Char('c') if ctrl => exit_copy(&mut term),
-                KeyCode::Char('u') if ctrl => vi_scroll(&mut term, half),
-                KeyCode::Char('d') if ctrl => vi_scroll(&mut term, -half),
-                KeyCode::Char('b') if ctrl => vi_scroll(&mut term, full),
-                KeyCode::Named(Named::PageUp) => vi_scroll(&mut term, full),
-                KeyCode::Char('f') if ctrl => vi_scroll(&mut term, -full),
-                KeyCode::Named(Named::PageDown) => vi_scroll(&mut term, -full),
-                KeyCode::Char('y') if ctrl => vi_scroll(&mut term, 1),
-                KeyCode::Char('e') if ctrl => vi_scroll(&mut term, -1),
+                KeyCode::Char('u') if ctrl => scroll(&mut term, half),
+                KeyCode::Char('d') if ctrl => scroll(&mut term, -half),
+                KeyCode::Char('b') if ctrl => scroll(&mut term, full),
+                KeyCode::Named(Named::PageUp) => scroll(&mut term, full),
+                KeyCode::Char('f') if ctrl => scroll(&mut term, -full),
+                KeyCode::Named(Named::PageDown) => scroll(&mut term, -full),
+                KeyCode::Char('y') if ctrl => scroll(&mut term, 1),
+                KeyCode::Char('e') if ctrl => scroll(&mut term, -1),
                 KeyCode::Char('g') if !ctrl => {
                     if pending_g {
                         let p = Point::new(term.topmost_line(), Column(0));
@@ -166,6 +181,9 @@ impl Server {
             }
         }
         drop(term);
+        if !to_app.is_empty() {
+            pane.write(to_app);
+        }
         if let Some(m) = msg {
             self.message(cid, m);
         }

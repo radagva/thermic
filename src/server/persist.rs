@@ -1,5 +1,5 @@
 //! Session persistence: layouts + working directories are saved to
-//! `~/.local/state/rgvaterm/sessions.json` and restored when the server starts.
+//! `~/.local/state/thermic/sessions.json` and restored when the server starts.
 //! (While the server runs, sessions persist for real — processes keep running
 //! after the GUI closes.)
 
