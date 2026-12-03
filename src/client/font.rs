@@ -2,6 +2,7 @@
 //! Box-drawing and block characters are drawn procedurally so splits and
 //! TUI borders join seamlessly regardless of line height.
 
+use super::emoji::EmojiFont;
 use crate::config::FontConfig;
 use fontdue::{Font, FontSettings};
 use std::collections::HashMap;
@@ -65,6 +66,8 @@ pub struct Fonts {
     os_lookup: HashMap<char, Option<usize>>,
     /// Fallback fonts already loaded from the OS, by "path#index".
     os_loaded: HashMap<String, usize>,
+    /// Color emoji font, opened on first use (outer None = not tried yet).
+    emoji: Option<Option<EmojiFont>>,
     pub px: f32,
     pub cell_w: f32,
     pub cell_h: f32,
@@ -112,6 +115,7 @@ impl Fonts {
             pending,
             os_lookup: HashMap::new(),
             os_loaded: HashMap::new(),
+            emoji: None,
             px,
             cell_w,
             cell_h,
@@ -151,6 +155,24 @@ impl Fonts {
             }
         }
         self.os_fallback(ch).map(Which::Fallback).unwrap_or(Which::Regular)
+    }
+
+    fn emoji(&mut self) -> Option<&EmojiFont> {
+        let px = self.px;
+        self.emoji.get_or_insert_with(|| EmojiFont::new(px)).as_ref()
+    }
+
+    /// Whether `ch` should be drawn as a color emoji: wide (emoji presentation)
+    /// characters the emoji font has, and anything only the emoji font has.
+    fn wants_color(&mut self, ch: char, wide: bool) -> bool {
+        if (ch as u32) < 0x80 || !self.emoji().is_some_and(|e| e.has(ch)) {
+            return false;
+        }
+        if wide {
+            return true;
+        }
+        let w = self.pick(ch, false, false);
+        self.face(w).lookup_glyph_index(ch) == 0
     }
 
     fn face(&self, w: Which) -> &Font {
@@ -193,6 +215,8 @@ pub struct Glyph {
     /// Offset from the cell's top-left.
     pub ox: f32,
     pub oy: f32,
+    /// RGBA image drawn as is (emoji), instead of a coverage mask tinted with fg.
+    pub color: bool,
 }
 
 pub struct Atlas {
@@ -200,7 +224,7 @@ pub struct Atlas {
     x: u32,
     y: u32,
     row_h: u32,
-    /// Pending uploads: (glyph, bitmap)
+    /// Pending uploads: (glyph, RGBA bitmap)
     pub uploads: Vec<(Glyph, Vec<u8>)>,
     pub reset: bool,
 }
@@ -243,8 +267,15 @@ impl Atlas {
             return *g;
         }
         let wide = style & 4 != 0;
+        let cw = (fonts.cell_w * if wide { 2.0 } else { 1.0 }) as u32;
+        let chh = fonts.cell_h as u32;
+        let mut color = false;
         let (w, h, bitmap, ox, oy) = if let Some(bm) = procedural(ch, fonts, wide) {
-            let cw = (fonts.cell_w * if wide { 2.0 } else { 1.0 }) as u32;
+            (cw, fonts.cell_h as u32, bm, 0.0, 0.0)
+        } else if fonts.wants_color(ch, wide)
+            && let Some(bm) = fonts.emoji().and_then(|e| e.rasterize(ch, cw, chh))
+        {
+            color = true;
             (cw, fonts.cell_h as u32, bm, 0.0, 0.0)
         } else {
             let (px, baseline) = (fonts.px, fonts.baseline);
@@ -266,8 +297,9 @@ impl Atlas {
                 self.alloc(w, h)?
             }
         };
-        let g = Glyph { ax, ay, w, h, ox, oy };
-        self.uploads.push((g, bitmap));
+        let g = Glyph { ax, ay, w, h, ox, oy, color };
+        let rgba = if color { bitmap } else { bitmap.iter().flat_map(|&a| [255, 255, 255, a]).collect() };
+        self.uploads.push((g, rgba));
         self.map.insert((ch, style), Some(g));
         Some(g)
     }

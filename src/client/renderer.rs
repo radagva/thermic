@@ -57,8 +57,11 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     if (i.kind < 0.5) {
         return i.color;
     }
-    let a = textureSample(atlas, samp, i.uv).r;
-    return vec4<f32>(i.color.rgb, i.color.a * a);
+    let t = textureSample(atlas, samp, i.uv);
+    if (i.kind > 1.5) {
+        return t;
+    }
+    return vec4<f32>(i.color.rgb, i.color.a * t.a);
 }
 "#;
 
@@ -102,8 +105,11 @@ pub struct Renderer {
     pub atlas: Atlas,
     pub fonts: Fonts,
     pub padding: f32,
-    /// Extra top inset (transparent title bar), physical pixels.
+    /// Extra top inset (transparent title bar), physical pixels. Zero in fullscreen.
     pub pad_top: f32,
+    /// The title bar inset when windowed, physical pixels.
+    titlebar_inset: f32,
+    fullscreen: bool,
     opacity: f32,
     alpha_modes: Vec<wgpu::CompositeAlphaMode>,
     insts: Vec<Inst>,
@@ -143,7 +149,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -258,6 +264,8 @@ impl Renderer {
             fonts,
             padding: cfg.window.padding * scale,
             pad_top: titlebar_inset(cfg) * scale,
+            titlebar_inset: titlebar_inset(cfg) * scale,
+            fullscreen: false,
             opacity,
             alpha_modes,
             insts: Vec::with_capacity(inst_cap),
@@ -279,7 +287,8 @@ impl Renderer {
             self.fonts = f;
             self.atlas.clear();
             self.padding = cfg.window.padding * scale;
-            self.pad_top = titlebar_inset(cfg) * scale;
+            self.titlebar_inset = titlebar_inset(cfg) * scale;
+            self.update_pad_top();
         }
     }
 
@@ -290,7 +299,8 @@ impl Renderer {
         } else {
             let scale = self.window.scale_factor() as f32;
             self.padding = cfg.window.padding * scale;
-            self.pad_top = titlebar_inset(cfg) * scale;
+            self.titlebar_inset = titlebar_inset(cfg) * scale;
+            self.update_pad_top();
         }
         let opacity = cfg.window.opacity();
         if opacity != self.opacity {
@@ -301,6 +311,22 @@ impl Renderer {
                 self.surface.configure(&self.device, &self.config);
             }
         }
+    }
+
+    /// Fullscreen hides the title bar, so drop its inset. Returns whether the
+    /// inset changed (the grid size may need resending).
+    pub fn set_fullscreen(&mut self, fullscreen: bool) -> bool {
+        if fullscreen == self.fullscreen {
+            return false;
+        }
+        self.fullscreen = fullscreen;
+        let old = self.pad_top;
+        self.update_pad_top();
+        old != self.pad_top
+    }
+
+    fn update_pad_top(&mut self) {
+        self.pad_top = if self.fullscreen { 0.0 } else { self.titlebar_inset };
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -338,7 +364,7 @@ impl Renderer {
                 size: [g.w as f32, g.h as f32],
                 uv: [g.ax as f32 / a, g.ay as f32 / a, g.w as f32 / a, g.h as f32 / a],
                 color: rgba(color),
-                kind: 1.0,
+                kind: if g.color { 2.0 } else { 1.0 },
                 _pad: [0.0; 3],
             });
         }
@@ -432,7 +458,7 @@ impl Renderer {
                     aspect: wgpu::TextureAspect::All,
                 },
                 &bm,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(g.w), rows_per_image: Some(g.h) },
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(g.w * 4), rows_per_image: Some(g.h) },
                 wgpu::Extent3d { width: g.w, height: g.h, depth_or_array_layers: 1 },
             );
         }

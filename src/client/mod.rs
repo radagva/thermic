@@ -1,6 +1,7 @@
 //! GUI client: a winit window that renders frames from the server and
 //! forwards keyboard input. Keyboard-only by design.
 
+mod emoji;
 mod font;
 mod renderer;
 
@@ -78,6 +79,15 @@ mod macos {
         (!win.is_null()).then_some(win)
     }
 
+    /// Whether the window is in native (green button / split view) fullscreen.
+    /// The style mask flips at the start of each transition, before the resizes.
+    pub fn is_fullscreen(window: &winit::window::Window) -> bool {
+        const NS_WINDOW_STYLE_MASK_FULL_SCREEN: usize = 1 << 14;
+        let Some(win) = ns_window(window) else { return window.fullscreen().is_some() };
+        let mask: usize = unsafe { msg_send![win, styleMask] };
+        mask & NS_WINDOW_STYLE_MASK_FULL_SCREEN != 0
+    }
+
     /// Blur what's behind the window with a specific radius (winit's set_blur is fixed at 80).
     pub fn set_blur(window: &winit::window::Window, radius: u32) {
         let Some(win) = ns_window(window) else { return };
@@ -104,6 +114,13 @@ mod macos {
             let _: () = msg_send![win, setBackgroundColor: color];
         }
     }
+}
+
+fn window_is_fullscreen(window: &winit::window::Window) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::is_fullscreen(window);
+    #[cfg(not(target_os = "macos"))]
+    window.fullscreen().is_some()
 }
 
 enum UserEv {
@@ -398,6 +415,7 @@ impl ApplicationHandler<UserEv> for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(s) => {
                 if let Some(r) = &mut self.renderer {
+                    r.set_fullscreen(window_is_fullscreen(&r.window));
                     r.resize(s.width, s.height);
                     r.window.request_redraw();
                 }
@@ -435,6 +453,12 @@ impl ApplicationHandler<UserEv> for App {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => self.on_key(&event, el),
             WindowEvent::RedrawRequested => {
+                // Catch fullscreen changes that landed after the last resize.
+                if let Some(r) = &mut self.renderer
+                    && r.set_fullscreen(window_is_fullscreen(&r.window))
+                {
+                    self.sync_size();
+                }
                 if let Some(r) = &mut self.renderer {
                     let g = &self.grid;
                     if !g.cells.is_empty() {
