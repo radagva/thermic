@@ -55,7 +55,9 @@ impl Canvas {
     }
 
     /// Single-line flat box.
-    pub fn frame(&mut self, r: Rect, fg: Rgb, bg: Rgb, title: &str) {
+    /// A box with its title drawn in its own color/flags (borders are often too
+    /// faint to read text in).
+    pub fn frame_titled(&mut self, r: Rect, fg: Rgb, bg: Rgb, title: &str, title_fg: Rgb, title_flags: u8) {
         if r.w < 2 || r.h < 2 {
             return;
         }
@@ -73,7 +75,7 @@ impl Canvas {
         self.put(r.x, y1, '└', fg, bg, 0);
         self.put(x1, y1, '┘', fg, bg, 0);
         if !title.is_empty() && r.w > 4 {
-            self.text(r.x + 2, r.y, &format!(" {title} "), fg, bg, 0, x1 - 1);
+            self.text(r.x + 2, r.y, &format!(" {title} "), title_fg, bg, title_flags, x1 - 1);
         }
     }
 }

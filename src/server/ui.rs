@@ -126,7 +126,7 @@ impl Server {
         if let Some((pid, pw, ph, title)) = floating {
             let fr = float_rect(area, pw, ph);
             cv.fill(fr, th.foreground, th.background);
-            cv.frame(fr, th.ui_popup_border(), th.background, &title);
+            cv.frame_titled(fr, th.ui_popup_border(), th.background, &title, th.foreground, F_BOLD);
             if let Some(p) = self.panes.get(&pid) {
                 let inner = Rect::new(fr.x + 1, fr.y + 1, fr.w.saturating_sub(2), fr.h.saturating_sub(2));
                 if let Some(cur) = p.draw(&mut cv, inner, th, !ui_open) {
@@ -561,7 +561,7 @@ impl Server {
         let r = Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
         let bg = th.ui_menu_bg();
         cv.fill(r, th.foreground, bg);
-        cv.frame(r, th.ui_popup_border(), bg, &o.title);
+        cv.frame_titled(r, th.ui_popup_border(), bg, &o.title, th.ui_accent(), F_BOLD);
         let visible = (h.saturating_sub(2 + filter_row)) as usize;
         let start = o.sel.saturating_sub(visible.saturating_sub(1));
         let mut cursor = None;
@@ -605,7 +605,18 @@ impl Server {
             OverlayKind::Notifications => "j/k move · enter focus · x dismiss · X clear all · q close",
             _ => "j/k move · / filter · enter open · x kill · q close",
         };
-        cv.text(r.x + 2, r.bottom() - 1, &format!(" {hint} "), th.ui_muted(), bg, 0, r.right() - 1);
+        // Keys in the foreground, descriptions muted: "j/k move · enter open".
+        let mut hs = vec![seg(" ", th.foreground, bg, 0)];
+        for (i, part) in hint.split(" · ").enumerate() {
+            if i > 0 {
+                hs.push(seg(" · ", th.ui_border(), bg, 0));
+            }
+            let (key, desc) = part.split_once(' ').unwrap_or((part, ""));
+            hs.push(seg(key, th.foreground, bg, F_BOLD));
+            hs.push(seg(format!(" {desc}"), th.ui_muted(), bg, 0));
+        }
+        hs.push(seg(" ", th.foreground, bg, 0));
+        draw_segs(cv, r.x + 2, r.bottom() - 1, &hs, r.right() - 1);
         cursor
     }
 

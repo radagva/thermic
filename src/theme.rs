@@ -224,7 +224,7 @@ impl Theme {
         self.ui.bar_fg.unwrap_or(self.foreground)
     }
     pub fn ui_menu_bg(&self) -> Rgb {
-        self.ui.menu_bg.unwrap_or_else(|| self.background.mix(self.foreground, 0.06))
+        self.ui.menu_bg.unwrap_or_else(|| self.background.mix(self.foreground, 0.10))
     }
     pub fn ui_accent(&self) -> Rgb {
         self.ui.accent.unwrap_or(self.palette[4])
