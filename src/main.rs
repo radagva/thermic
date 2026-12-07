@@ -1,5 +1,6 @@
 mod client;
 mod config;
+mod config_edit;
 mod protocol;
 mod server;
 mod theme;
@@ -213,15 +214,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Capture { cols, rows, session, send, wait }) => capture(cols, rows, session, send, wait),
         Some(Cmd::Usage { watch, every }) => usage::run(watch, std::time::Duration::from_secs(every.max(10))),
         Some(Cmd::Themes) => {
-            let mut names = vec!["thermic-dark".to_string(), "thermic-light".to_string()];
-            for dir in theme::Theme::dirs() {
-                if let Ok(rd) = std::fs::read_dir(&dir) {
-                    names.extend(rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
-                }
-            }
-            names.sort();
-            names.dedup();
-            names.iter().for_each(|n| println!("{n}"));
+            theme::Theme::all_names().into_iter().for_each(|n| println!("{n}"));
             Ok(())
         }
     }

@@ -3,7 +3,8 @@
 
 # Any Ghostty theme name works (looked up in ~/.config/thermic/themes,
 # ~/.config/ghostty/themes and Ghostty.app's bundled themes),
-# or the built-ins "thermic-dark" / "thermic-light".
+# or built-ins like "thermic-dark", "thermic-light", "nord", "mochalate",
+# "catppuccin-mocha", "kanagawa-wave", "gruvbox-dark", "rose-pine", "tokyonight".
 theme = "thermic-dark"
 # shell = "/bin/zsh"
 scrollback = 10000

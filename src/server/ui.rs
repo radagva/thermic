@@ -104,7 +104,7 @@ impl Server {
         let bar_y = if top { 0 } else { c.rows - 1 };
         let mut cursor = (0, 0, CursorShape::Hidden);
         let floating = self.overlay_pane(s);
-        let ui_open = c.overlay.is_some() || c.prompt.is_some();
+        let ui_open = c.overlay.is_some() || c.settings.is_some() || c.prompt.is_some();
 
         if let Some(w) = s.windows.get(s.active) {
             let (rects, divs) = window_rects(w, area);
@@ -126,7 +126,7 @@ impl Server {
         if let Some((pid, pw, ph, title)) = floating {
             let fr = float_rect(area, pw, ph);
             cv.fill(fr, th.foreground, th.background);
-            cv.frame_titled(fr, th.ui_popup_border(), th.background, &title, th.foreground, F_BOLD);
+            cv.frame_titled(fr, th.ui_popup_border(), th.background, &title, th.ui_accent(), F_BOLD);
             if let Some(p) = self.panes.get(&pid) {
                 let inner = Rect::new(fr.x + 1, fr.y + 1, fr.w.saturating_sub(2), fr.h.saturating_sub(2));
                 if let Some(cur) = p.draw(&mut cv, inner, th, !ui_open) {
@@ -140,6 +140,13 @@ impl Server {
         }
         if let Some(o) = &c.overlay {
             if let Some(cur) = self.draw_overlay(&mut cv, o, area) {
+                cursor = cur;
+            } else {
+                cursor.2 = CursorShape::Hidden;
+            }
+        }
+        if let Some(st) = &c.settings {
+            if let Some(cur) = self.draw_settings(&mut cv, st, area) {
                 cursor = cur;
             } else {
                 cursor.2 = CursorShape::Hidden;
@@ -233,9 +240,20 @@ impl Server {
         let plugins = self.plugins.lock().unwrap();
         left.extend(self.plugin_segs(&plugins.0, &st.left, bar));
 
-        // ---- right: right plugins + global agent summary
+        // ---- right: right plugins + font size + global agent summary
         let mut right = self.plugin_segs(&plugins.1, &st.right, bar);
         drop(plugins);
+        if st.show_font_size {
+            if !right.is_empty() && !st.separator.is_empty() {
+                right.push(seg(st.separator.clone(), th.ui_border(), bar, 0));
+            }
+            let fs = if c.font_size.fract() == 0.0 {
+                format!(" {}pt ", c.font_size as i32)
+            } else {
+                format!(" {:.1}pt ", c.font_size)
+            };
+            right.push(seg(fs, muted, bar, 0));
+        }
         let unseen = self.panes.values().filter(|p| p.agent_unseen);
         let (n, ask) = unseen.fold((0, false), |(n, a), p| (n + 1, a || p.agent == Some(AgentState::Ask)));
         let bell = &self.cfg.agents.icon_bell;
@@ -559,7 +577,8 @@ impl Server {
         let filter_row = (o.filtering || !o.filter.is_empty()) as u16;
         let h = ((vis.len().max(1) as u16).min(max_rows) + 2 + filter_row).min(area.h);
         let r = Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
-        let bg = th.ui_menu_bg();
+        // No fill color: the panel sits on the terminal background, like lazygit.
+        let bg = th.background;
         cv.fill(r, th.foreground, bg);
         cv.frame_titled(r, th.ui_popup_border(), bg, &o.title, th.ui_accent(), F_BOLD);
         let visible = (h.saturating_sub(2 + filter_row)) as usize;
@@ -578,12 +597,16 @@ impl Server {
             let y = r.y + 1 + filter_row + row as u16;
             let selected = vi == o.sel;
             let rbg = if selected { th.selection_bg } else { bg };
-            cv.fill(Rect::new(r.x + 1, y, r.w - 2, 1), th.foreground, rbg);
+            let rfg = if selected { th.selection_fg.unwrap_or(th.foreground) } else { th.foreground };
+            cv.fill(Rect::new(r.x + 1, y, r.w - 2, 1), rfg, rbg);
             let indent = 2 + it.depth as u16 * 2;
             if selected {
-                cv.text(r.x + 1, y, "›", th.ui_accent(), rbg, F_BOLD, r.right() - 1);
+                let arrow_fg = th.selection_fg.unwrap_or_else(|| th.ui_accent());
+                cv.text(r.x + 1, y, "›", arrow_fg, rbg, F_BOLD, r.right() - 1);
             }
-            let (fg, fl) = if it.header {
+            let (fg, fl) = if selected {
+                (rfg, if it.header || it.depth == 0 { F_BOLD } else { 0 })
+            } else if it.header {
                 (th.ui_accent(), F_BOLD)
             } else if it.depth == 0 {
                 (th.foreground, F_BOLD)

@@ -74,6 +74,10 @@ pub enum ClientMsg {
     Focus { pane: u64, dir: Option<String> },
     /// GUI window gained (true) or lost (false) OS focus.
     WindowFocus(bool),
+    /// GUI window's active font size in points (updated on attach/zoom/reload).
+    FontSize(f32),
+    /// Open/toggle the tabbed Settings TUI (`Cmd+,`).
+    OpenSettings,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]

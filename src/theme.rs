@@ -78,6 +78,116 @@ const LIGHT_16: [&str; 16] = [
     "#a1a6c5", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#3760bf",
 ];
 
+const NORD_16: [&str; 16] = [
+    "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0",
+    "#596377", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4",
+];
+
+const NORD_LIGHT_16: [&str; 16] = [
+    "#3b4252", "#bf616a", "#96b17f", "#c5a565", "#81a1c1", "#b48ead", "#7bb3c3", "#a5abb6",
+    "#4c566a", "#bf616a", "#96b17f", "#c5a565", "#81a1c1", "#b48ead", "#82afae", "#eceff4",
+];
+
+const MOCHALATE_16: [&str; 16] = [
+    "#2c261e", "#d06850", "#a8b878", "#d8a050", "#88a0c0", "#e0a060", "#78a890", "#e8d5c4",
+    "#7a6850", "#d88078", "#b0c888", "#e8b870", "#a0b8d0", "#c8a0d0", "#90c0a8", "#f5ead8",
+];
+
+const CATPPUCCIN_MOCHA_16: [&str; 16] = [
+    "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+    "#585b70", "#f7aec2", "#c2ecbf", "#fcd682", "#aeccfc", "#f398da", "#b1eae1", "#a6adc8",
+];
+
+const CATPPUCCIN_LATTE_16: [&str; 16] = [
+    "#bcc0cc", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#5c5f77",
+    "#acb0be", "#e7103f", "#46b02f", "#e49931", "#3878f6", "#ef95d7", "#19a1a8", "#6c6f85",
+];
+
+const KANAGAWA_WAVE_16: [&str; 16] = [
+    "#090618", "#c34043", "#76946a", "#c0a36e", "#7e9cd8", "#957fb8", "#6a9589", "#c8c093",
+    "#727169", "#e82424", "#98bb6c", "#e6c384", "#7fb4ca", "#938aa9", "#7aa89f", "#dcd7ba",
+];
+
+const KANAGAWA_LOTUS_16: [&str; 16] = [
+    "#1f1f28", "#c84053", "#6f894e", "#77713f", "#4d699b", "#b35b79", "#597b75", "#545464",
+    "#8a8980", "#d7474b", "#6e915f", "#836f4a", "#6693bf", "#624c83", "#5e857a", "#43436c",
+];
+
+const KANAGAWA_DRAGON_16: [&str; 16] = [
+    "#0d0c0c", "#c4746e", "#8a9a7b", "#c4b28a", "#8ba4b0", "#a292a3", "#8ea4a2", "#c8c093",
+    "#a6a69c", "#e46876", "#87a987", "#e6c384", "#7fb4ca", "#938aa9", "#7aa89f", "#c5c9c5",
+];
+
+const GRUVBOX_DARK_16: [&str; 16] = [
+    "#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#a89984",
+    "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#ebdbb2",
+];
+
+const GRUVBOX_LIGHT_16: [&str; 16] = [
+    "#fbf1c7", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#7c6f64",
+    "#928374", "#9d0006", "#79740e", "#b57614", "#076678", "#8f3f71", "#427b58", "#3c3836",
+];
+
+const ROSE_PINE_16: [&str; 16] = [
+    "#26233a", "#eb6f92", "#31748f", "#f6c177", "#9ccfd8", "#c4a7e7", "#ebbcba", "#e0def4",
+    "#6e6a86", "#eb6f92", "#31748f", "#f6c177", "#9ccfd8", "#c4a7e7", "#ebbcba", "#e0def4",
+];
+
+const ROSE_PINE_MOON_16: [&str; 16] = [
+    "#393552", "#eb6f92", "#3e8fb0", "#f6c177", "#9ccfd8", "#c4a7e7", "#ea9a97", "#e0def4",
+    "#6e6a86", "#eb6f92", "#3e8fb0", "#f6c177", "#9ccfd8", "#c4a7e7", "#ea9a97", "#e0def4",
+];
+
+const ROSE_PINE_DAWN_16: [&str; 16] = [
+    "#f2e9e1", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279",
+    "#9893a5", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279",
+];
+
+const TOKYONIGHT_STORM_16: [&str; 16] = [
+    "#1d202f", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+    "#4e5575", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+];
+
+pub const BUILTIN_THEMES: &[&str] = &[
+    "thermic-dark",
+    "thermic-light",
+    "nord",
+    "nord-light",
+    "mochalate",
+    "catppuccin-mocha",
+    "catppuccin-latte",
+    "kanagawa-wave",
+    "kanagawa-dragon",
+    "kanagawa-lotus",
+    "gruvbox-dark",
+    "gruvbox-light",
+    "rose-pine",
+    "rose-pine-moon",
+    "rose-pine-dawn",
+    "tokyonight",
+    "tokyonight-storm",
+    "tokyonight-day",
+];
+
+fn make_theme(
+    base16: &[&str; 16],
+    bg: &str,
+    fg: &str,
+    cursor: &str,
+    selection_bg: &str,
+    selection_fg: Option<&str>,
+) -> Theme {
+    Theme {
+        palette: xterm_256(base16),
+        background: Rgb::parse(bg).unwrap(),
+        foreground: Rgb::parse(fg).unwrap(),
+        cursor: Rgb::parse(cursor).unwrap(),
+        selection_bg: Rgb::parse(selection_bg).unwrap(),
+        selection_fg: selection_fg.map(|s| Rgb::parse(s).unwrap()),
+        ui: Ui::default(),
+    }
+}
+
 fn xterm_256(base16: &[&str; 16]) -> [Rgb; 256] {
     let mut p = [Rgb::default(); 256];
     for (i, c) in base16.iter().enumerate() {
@@ -96,27 +206,28 @@ fn xterm_256(base16: &[&str; 16]) -> [Rgb; 256] {
 
 impl Theme {
     pub fn builtin(name: &str) -> Option<Theme> {
-        match name {
-            "thermic-dark" => Some(Theme {
-                palette: xterm_256(&DARK_16),
-                background: Rgb::parse("#1a1b26").unwrap(),
-                foreground: Rgb::parse("#c0caf5").unwrap(),
-                cursor: Rgb::parse("#c0caf5").unwrap(),
-                selection_bg: Rgb::parse("#33467c").unwrap(),
-                selection_fg: None,
-                ui: Ui::default(),
-            }),
-            "thermic-light" => Some(Theme {
-                palette: xterm_256(&LIGHT_16),
-                background: Rgb::parse("#e1e2e7").unwrap(),
-                foreground: Rgb::parse("#3760bf").unwrap(),
-                cursor: Rgb::parse("#3760bf").unwrap(),
-                selection_bg: Rgb::parse("#b6bfe2").unwrap(),
-                selection_fg: None,
-                ui: Ui::default(),
-            }),
-            _ => None,
-        }
+        let (p16, bg, fg, cur, sbg, sfg): (&[&str; 16], &str, &str, &str, &str, Option<&str>) = match name {
+            "thermic-dark" => (&DARK_16, "#1a1b26", "#c0caf5", "#c0caf5", "#33467c", None),
+            "thermic-light" => (&LIGHT_16, "#e1e2e7", "#3760bf", "#3760bf", "#b6bfe2", None),
+            "nord" => (&NORD_16, "#2e3440", "#d8dee9", "#eceff4", "#434c5e", Some("#eceff4")),
+            "nord-light" => (&NORD_LIGHT_16, "#e5e9f0", "#414858", "#7bb3c3", "#d8dee9", Some("#4c566a")),
+            "mochalate" => (&MOCHALATE_16, "#1c1815", "#e8d5c4", "#e8d5c4", "#5c4030", Some("#f5ead8")),
+            "catppuccin-mocha" => (&CATPPUCCIN_MOCHA_16, "#1e1e2e", "#cdd6f4", "#f5e0dc", "#f5e0dc", Some("#1e1e2e")),
+            "catppuccin-latte" => (&CATPPUCCIN_LATTE_16, "#eff1f5", "#4c4f69", "#dc8a78", "#dc8a78", Some("#eff1f5")),
+            "kanagawa-wave" => (&KANAGAWA_WAVE_16, "#1f1f28", "#dcd7ba", "#dcd7ba", "#dcd7ba", Some("#1f1f28")),
+            "kanagawa-dragon" => (&KANAGAWA_DRAGON_16, "#181616", "#c5c9c5", "#c8c093", "#c5c9c5", Some("#181616")),
+            "kanagawa-lotus" => (&KANAGAWA_LOTUS_16, "#f2ecbc", "#545464", "#43436c", "#545464", Some("#f2ecbc")),
+            "gruvbox-dark" => (&GRUVBOX_DARK_16, "#282828", "#ebdbb2", "#ebdbb2", "#665c54", Some("#ebdbb2")),
+            "gruvbox-light" => (&GRUVBOX_LIGHT_16, "#fbf1c7", "#3c3836", "#3c3836", "#3c3836", Some("#fbf1c7")),
+            "rose-pine" => (&ROSE_PINE_16, "#191724", "#e0def4", "#e0def4", "#403d52", Some("#e0def4")),
+            "rose-pine-moon" => (&ROSE_PINE_MOON_16, "#232136", "#e0def4", "#e0def4", "#44415a", Some("#e0def4")),
+            "rose-pine-dawn" => (&ROSE_PINE_DAWN_16, "#faf4ed", "#575279", "#575279", "#dfdad9", Some("#575279")),
+            "tokyonight" => (&DARK_16, "#1a1b26", "#c0caf5", "#c0caf5", "#283457", Some("#c0caf5")),
+            "tokyonight-storm" => (&TOKYONIGHT_STORM_16, "#24283b", "#c0caf5", "#c0caf5", "#364a82", Some("#c0caf5")),
+            "tokyonight-day" => (&LIGHT_16, "#e1e2e7", "#3760bf", "#3760bf", "#99a7df", Some("#3760bf")),
+            _ => return None,
+        };
+        Some(make_theme(p16, bg, fg, cur, sbg, sfg))
     }
 
     pub fn dirs() -> Vec<PathBuf> {
@@ -131,6 +242,18 @@ impl Theme {
 
     pub fn search_paths(name: &str) -> Vec<PathBuf> {
         Self::dirs().into_iter().map(|d| d.join(name)).collect()
+    }
+
+    pub fn all_names() -> Vec<String> {
+        let mut names: Vec<String> = BUILTIN_THEMES.iter().map(|s| (*s).to_string()).collect();
+        for dir in Self::dirs() {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                names.extend(rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+            }
+        }
+        names.sort_by_key(|s| s.to_ascii_lowercase());
+        names.dedup();
+        names
     }
 
     pub fn load(name: &str) -> Theme {
@@ -258,5 +381,16 @@ mod tests {
         assert_eq!(t.palette[1], Rgb(255, 0, 0));
         assert_eq!(t.background, Rgb(0, 0, 0));
         assert_eq!(t.foreground, Rgb(255, 255, 255));
+    }
+
+    #[test]
+    fn builtin_themes_load() {
+        for name in BUILTIN_THEMES {
+            assert!(Theme::builtin(name).is_some(), "missing builtin {name}");
+        }
+        let nord = Theme::builtin("nord").unwrap();
+        assert_eq!(nord.background, Rgb(0x2e, 0x34, 0x40));
+        let mochalate = Theme::builtin("mochalate").unwrap();
+        assert_eq!(mochalate.background, Rgb(0x1c, 0x18, 0x15));
     }
 }

@@ -7,6 +7,7 @@ pub mod keys;
 pub mod layout;
 pub mod pane;
 mod persist;
+mod settings;
 mod ui;
 
 use crate::config::{config_dir, state_dir, Config};
@@ -16,7 +17,7 @@ use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender, TrySendError};
-use keys::Bindings;
+use keys::{Bindings, DeadKeyComposer};
 use layout::{Dir, Divider, Node, Rect, Towards};
 use pane::Pane;
 use std::collections::HashMap;
@@ -165,12 +166,15 @@ pub struct Client {
     pub rows: u16,
     pub mode: Mode,
     pub overlay: Option<Overlay>,
+    settings: Option<settings::SettingsUi>,
     pub prompt: Option<Prompt>,
     pub message: Option<(String, Instant)>,
     pub pending_g: bool,
     pub dirty: bool,
     /// The GUI window has OS focus (assumed until it reports otherwise).
     pub window_focused: bool,
+    pub font_size: f32,
+    pub dead_keys: DeadKeyComposer,
     last: Option<Vec<Cell>>,
     last_cursor: (u16, u16, CursorShape),
     last_title: String,
@@ -510,11 +514,14 @@ impl Server {
                         rows: 24,
                         mode: Mode::Normal,
                         overlay: None,
+                        settings: None,
                         prompt: None,
                         message: None,
                         pending_g: false,
                         dirty: false,
                         window_focused: true,
+                        font_size: self.cfg.font.size,
+                        dead_keys: DeadKeyComposer::new(),
                         last: None,
                         last_cursor: (0, 0, CursorShape::Hidden),
                         last_title: String::new(),
@@ -678,11 +685,21 @@ impl Server {
             ClientMsg::WindowFocus(f) => {
                 if let Some(c) = self.clients.get_mut(&cid) {
                     c.window_focused = f;
+                    if !f {
+                        c.dead_keys.clear();
+                    }
                 }
                 if f && self.clients.get(&cid).is_some_and(|c| c.attached) {
                     self.touch(cid);
                 }
             }
+            ClientMsg::FontSize(size) => {
+                if let Some(c) = self.clients.get_mut(&cid) {
+                    c.font_size = size;
+                    c.dirty = true;
+                }
+            }
+            ClientMsg::OpenSettings => self.open_settings(cid),
             ClientMsg::Notify { pane, state } => {
                 self.agent_notify(pane, state);
                 self.reply(cid, ServerMsg::Ok);
@@ -1133,6 +1150,53 @@ impl Server {
 
     fn on_key(&mut self, cid: u64, key: Key) {
         let key = keys::normalize(key);
+        let (mode, prompt, overlay_filtering, overlay_open, sid) = match self.clients.get_mut(&cid) {
+            Some(c) if c.attached => {
+                c.dirty = true;
+                (
+                    c.mode,
+                    c.prompt.is_some(),
+                    c.overlay.as_ref().is_some_and(|o| o.filtering)
+                        || c.settings.as_ref().is_some_and(|s| s.editing.is_some() || s.picker.is_some()),
+                    c.overlay.is_some() || c.settings.is_some(),
+                    c.session,
+                )
+            }
+            _ => return,
+        };
+
+        let bypass = if prompt || overlay_filtering {
+            false
+        } else if overlay_open || mode == Mode::Prefix {
+            true
+        } else {
+            let focused = self.focused(sid);
+            let copy = focused.is_some_and(|pid| self.panes.get(&pid).is_some_and(|p| p.in_copy_mode()));
+            let repeat_hit = matches!(mode, Mode::Repeat(until) if Instant::now() < until && self.binds.repeat.contains(&key))
+                && self.binds.prefixed.contains_key(&key);
+            let pending = self.clients.get(&cid).is_some_and(|c| c.dead_keys.is_pending());
+            let bound = !pending
+                && (key == self.binds.prefix
+                    || self.binds.global.get(&key).is_some_and(|a| !(copy && a.starts_with("send-keys:"))));
+            copy || repeat_hit || bound
+        };
+
+        if bypass {
+            if let Some(c) = self.clients.get_mut(&cid) {
+                c.dead_keys.clear();
+            }
+            return self.dispatch_key(cid, key);
+        }
+
+        let Some(keys) = self.clients.get_mut(&cid).and_then(|c| c.dead_keys.step(key)) else {
+            return;
+        };
+        for k in keys {
+            self.dispatch_key(cid, k);
+        }
+    }
+
+    fn dispatch_key(&mut self, cid: u64, key: Key) {
         let Some(c) = self.clients.get_mut(&cid) else { return };
         if !c.attached {
             return;
@@ -1143,6 +1207,9 @@ impl Server {
         }
         if c.overlay.is_some() {
             return self.overlay_key(cid, key);
+        }
+        if c.settings.is_some() {
+            return self.settings_key(cid, key);
         }
         self.last_key = Some(key);
         if let Mode::Repeat(until) = c.mode {
@@ -1230,7 +1297,7 @@ impl Server {
 
     /// Mouse wheel / trackpad: history scroll, or wheel events / arrows for full-screen apps.
     fn on_scroll(&mut self, cid: u64, col: u16, row: u16, lines: i32) {
-        if lines == 0 || self.clients.get(&cid).is_none_or(|c| c.overlay.is_some() || c.prompt.is_some()) {
+        if lines == 0 || self.clients.get(&cid).is_none_or(|c| c.overlay.is_some() || c.settings.is_some() || c.prompt.is_some()) {
             return;
         }
         let Some((pid, r)) = self.pane_at(cid, col, row) else { return };
@@ -1716,29 +1783,8 @@ impl Server {
                 self.paste(cid, s);
             }
             "detach" => self.reply(cid, ServerMsg::Detach),
-            "reload-config" => {
-                match Config::try_load() {
-                    Ok(c) => self.cfg = c,
-                    Err(e) => return self.message(cid, e),
-                }
-                self.theme = Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
-                self.binds = Bindings::from_config(&self.cfg.keys);
-                self.start_plugins();
-                let ids: Vec<u64> = self.sessions.iter().map(|s| s.id).collect();
-                for id in ids {
-                    self.relayout(id);
-                }
-                for c in self.clients.values_mut() {
-                    c.last = None;
-                }
-                // Windows re-read their own settings (opacity, blur, font, padding...).
-                for c in self.clients.values() {
-                    if c.attached {
-                        let _ = c.tx.try_send(ServerMsg::Reload);
-                    }
-                }
-                self.message(cid, format!("reloaded {}", config_dir().join("config.toml").display()));
-            }
+            "reload-config" => self.reload_config(cid, true),
+            "settings" => self.open_settings(cid),
             "send-prefix" => {
                 if let Some(p) = self.focused(sid).and_then(|p| self.panes.get(&p)) {
                     p.write(keys::encode(self.binds.prefix, false));
@@ -1751,6 +1797,32 @@ impl Server {
         } else {
             self.touch_session(sid);
             self.mark_all();
+        }
+    }
+
+    pub(super) fn reload_config(&mut self, cid: u64, show_message: bool) {
+        match Config::try_load() {
+            Ok(c) => self.cfg = c,
+            Err(e) => return self.message(cid, e),
+        }
+        self.theme = Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
+        self.binds = Bindings::from_config(&self.cfg.keys);
+        self.start_plugins();
+        let ids: Vec<u64> = self.sessions.iter().map(|s| s.id).collect();
+        for id in ids {
+            self.relayout(id);
+        }
+        for c in self.clients.values_mut() {
+            c.last = None;
+        }
+        // Windows re-read their own settings (opacity, blur, font, padding...).
+        for c in self.clients.values() {
+            if c.attached {
+                let _ = c.tx.try_send(ServerMsg::Reload);
+            }
+        }
+        if show_message {
+            self.message(cid, format!("reloaded {}", config_dir().join("config.toml").display()));
         }
     }
 
@@ -1849,5 +1921,75 @@ impl Server {
             Err(TrySendError::Full(_)) => {} // client is slow; retry next frame
             Err(TrySendError::Disconnected(_)) => c.dirty = false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_server(cfg: Config) -> (Server, u64) {
+        let (tx, _rx) = unbounded::<Ev>();
+        let (wtx, _wrx) = crossbeam_channel::bounded::<ServerMsg>(16);
+        let mut srv = Server {
+            theme: Theme::load(&cfg.theme).with_ui(&cfg.colors),
+            binds: Bindings::from_config(&cfg.keys),
+            cfg,
+            sessions: vec![],
+            panes: HashMap::new(),
+            clients: HashMap::new(),
+            next_id: 1,
+            tx,
+            plugins: Arc::new(Mutex::new((vec![], vec![]))),
+            plugin_gen: Arc::new(AtomicU64::new(0)),
+            last_save: Instant::now(),
+            last_render: Instant::now(),
+            recent_session: None,
+            quit: false,
+            popups: HashMap::new(),
+            last_key: None,
+        };
+        let cid = 1;
+        srv.handle(Ev::Conn(cid, wtx));
+        if let Some(c) = srv.clients.get_mut(&cid) {
+            c.attached = true;
+        }
+        (srv, cid)
+    }
+
+    #[test]
+    fn prompt_and_overlay_compose_dead_keys() {
+        let (mut srv, cid) = test_server(Config::default());
+        srv.open_prompt(cid, PromptKind::RenameWindow, "rename", String::new());
+        srv.on_key(cid, keys::parse_key("M-e").unwrap());
+        srv.on_key(cid, keys::parse_key("a").unwrap());
+        srv.on_key(cid, keys::parse_key("M-n").unwrap());
+        srv.on_key(cid, keys::parse_key("n").unwrap());
+        assert_eq!(srv.clients[&cid].prompt.as_ref().unwrap().buf, "áñ");
+
+        srv.clients.get_mut(&cid).unwrap().prompt = None;
+        srv.open_overlay(cid, OverlayKind::Help);
+        srv.on_key(cid, keys::parse_key("/").unwrap());
+        srv.on_key(cid, keys::parse_key("M-e").unwrap());
+        srv.on_key(cid, keys::parse_key("o").unwrap());
+        assert_eq!(srv.clients[&cid].overlay.as_ref().unwrap().filter, "ó");
+    }
+
+    #[test]
+    fn focus_loss_clears_pending_dead_key_and_global_binding_wins() {
+        let mut cfg = Config::default();
+        cfg.keys.global.insert("M-e".into(), "new-session".into());
+        let (mut srv, cid) = test_server(cfg);
+
+        // Unbound M-n arms dead key, cleared on focus loss.
+        srv.on_key(cid, keys::parse_key("M-n").unwrap());
+        assert!(srv.clients[&cid].dead_keys.is_pending());
+        srv.on_msg(cid, ClientMsg::WindowFocus(false));
+        assert!(!srv.clients[&cid].dead_keys.is_pending());
+
+        // Explicitly bound M-e executes immediately instead of arming dead key.
+        srv.on_key(cid, keys::parse_key("M-e").unwrap());
+        assert!(!srv.clients[&cid].dead_keys.is_pending());
+        assert!(srv.clients[&cid].prompt.is_some());
     }
 }

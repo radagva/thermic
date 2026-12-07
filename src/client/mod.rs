@@ -14,9 +14,8 @@ use std::os::unix::process::CommandExt;
 use std::sync::Arc;
 use std::time::Duration;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, Modifiers, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::event::Modifiers;
 use winit::keyboard::{Key as WKey, ModifiersKeyState, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{Window, WindowId};
@@ -114,6 +113,96 @@ mod macos {
             let _: () = msg_send![win, setBackgroundColor: color];
         }
     }
+
+    /// Render the `>_` tile icon in `theme`'s colors and set it as the Dock icon.
+    pub fn set_app_icon(theme: &crate::theme::Theme) {
+        const S: usize = 256;
+        const SCALE: f32 = S as f32 / 1024.0;
+        let bg_top = theme.background.mix(theme.foreground, 0.05);
+        let bg_bot = theme.background;
+        let edge = theme.background.mix(theme.foreground, 0.16);
+        let accent = theme.ui_accent();
+        let fg = theme.foreground;
+        let ask = theme.ui_ask();
+
+        let rrect = |px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32| -> f32 {
+            let qx = (px - cx).abs() - hw + r;
+            let qy = (py - cy).abs() - hh + r;
+            qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+        };
+        let capsule = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, r: f32| -> f32 {
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (px - ax - t * dx).hypot(py - ay - t * dy) - r
+        };
+        let cov = |d: f32| (0.5 - d * SCALE).clamp(0.0, 1.0);
+        let mix_f = |a: [f32; 3], b: crate::theme::Rgb, t: f32| -> [f32; 3] {
+            [
+                a[0] + (b.0 as f32 - a[0]) * t,
+                a[1] + (b.1 as f32 - a[1]) * t,
+                a[2] + (b.2 as f32 - a[2]) * t,
+            ]
+        };
+
+        let mut rgba = vec![0u8; S * S * 4];
+        for y in 0..S {
+            let py = (y as f32 + 0.5) / SCALE;
+            let bg = bg_top.mix(bg_bot, y as f32 / S as f32);
+            for x in 0..S {
+                let px = (x as f32 + 0.5) / SCALE;
+                let d_tile = rrect(px, py, 512.0, 512.0, 412.0, 412.0, 185.0);
+                let a = cov(d_tile);
+                if a <= 0.0 {
+                    continue;
+                }
+                let mut col = [bg.0 as f32, bg.1 as f32, bg.2 as f32];
+                col = mix_f(col, edge, cov((d_tile + 2.0).abs() - 1.5));
+                let d_chev = capsule(px, py, 300.0, 360.0, 470.0, 512.0, 34.0)
+                    .min(capsule(px, py, 470.0, 512.0, 300.0, 664.0, 34.0));
+                col = mix_f(col, accent, cov(d_chev));
+                col = mix_f(col, fg, cov(rrect(px, py, 640.0, 650.0, 120.0, 30.0, 30.0)));
+                col = mix_f(col, ask, cov((px - 720.0).hypot(py - 330.0) - 46.0));
+
+                let i = (y * S + x) * 4;
+                // NSBitmapImageRep with alpha expects premultiplied RGBA.
+                rgba[i] = (col[0] * a).round() as u8;
+                rgba[i + 1] = (col[1] * a).round() as u8;
+                rgba[i + 2] = (col[2] * a).round() as u8;
+                rgba[i + 3] = (a * 255.0).round() as u8;
+            }
+        }
+
+        unsafe {
+            let mut ptr = rgba.as_mut_ptr();
+            let cs: *mut AnyObject = msg_send![
+                class!(NSString),
+                stringWithUTF8String: c"NSCalibratedRGBColorSpace".as_ptr()
+            ];
+            let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
+            let rep: *mut AnyObject = msg_send![
+                rep,
+                initWithBitmapDataPlanes: &mut ptr,
+                pixelsWide: S as isize,
+                pixelsHigh: S as isize,
+                bitsPerSample: 8isize,
+                samplesPerPixel: 4isize,
+                hasAlpha: Bool::YES,
+                isPlanar: Bool::NO,
+                colorSpaceName: cs,
+                bytesPerRow: (S * 4) as isize,
+                bitsPerPixel: 32isize
+            ];
+            if !rep.is_null() {
+                let img: *mut AnyObject = msg_send![class!(NSImage), alloc];
+                let img: *mut AnyObject = msg_send![img, init];
+                let _: () = msg_send![img, addRepresentation: rep];
+                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![app, setApplicationIconImage: img];
+                let _: () = msg_send![img, release];
+                let _: () = msg_send![rep, release];
+            }
+        }
+    }
 }
 
 fn window_is_fullscreen(window: &winit::window::Window) -> bool {
@@ -175,11 +264,32 @@ struct App {
     /// Pointer position (physical px) and fractional trackpad scroll not yet sent.
     pointer: (f64, f64),
     scroll_acc: f64,
+    ime_preedit: bool,
 }
 
 impl App {
     fn send(&mut self, m: ClientMsg) {
         let _ = protocol::send(&mut self.stream, &m);
+    }
+
+    fn option_side_pressed(&self) -> bool {
+        let (left_alt, right_alt) = self.cfg.option_as_alt.sides();
+        (left_alt && self.mods.lalt_state() == ModifiersKeyState::Pressed)
+            || (right_alt && self.mods.ralt_state() == ModifiersKeyState::Pressed)
+            || (left_alt && right_alt && self.mods.state().alt_key())
+    }
+
+    fn sync_ime_allowed(&self) {
+        if self.ime_preedit {
+            return;
+        }
+        let Some(r) = &self.renderer else { return };
+        let m = self.mods.state();
+        let alt_opt = cfg!(target_os = "macos")
+            && !m.control_key()
+            && !m.super_key()
+            && self.option_side_pressed();
+        r.window.set_ime_allowed(!alt_opt);
     }
 
     fn sync_size(&mut self) {
@@ -195,6 +305,7 @@ impl App {
             self.attached = true;
             let session = self.session.clone();
             self.send(ClientMsg::Attach { cols, rows, session });
+            self.send(ClientMsg::FontSize(self.font_size));
         }
     }
 
@@ -206,6 +317,7 @@ impl App {
         let size_changed = old.font.size != self.cfg.font.size;
         if size_changed {
             self.font_size = self.cfg.font.size;
+            self.send(ClientMsg::FontSize(self.font_size));
         }
         let Some(r) = &mut self.renderer else { return };
         r.apply_config(&old, &self.cfg, self.font_size, size_changed);
@@ -223,13 +335,16 @@ impl App {
                 (false, true) => O::OnlyRight,
                 (false, false) => O::None,
             });
-            let bg = self.window_bg.unwrap_or_else(|| crate::theme::Theme::load(&self.cfg.theme).background);
+            let theme = crate::theme::Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
+            let bg = self.window_bg.unwrap_or(theme.background);
             // Opaque windows still get the color so the title bar area matches.
             macos::set_background(&r.window, bg, w.opacity());
             self.window_bg = Some(bg);
             macos::set_blur(&r.window, if w.opacity() < 1.0 { w.background_blur } else { 0 });
+            macos::set_app_icon(&theme);
         }
         r.window.request_redraw();
+        self.sync_ime_allowed();
         self.sync_size();
     }
 
@@ -239,6 +354,7 @@ impl App {
             r.set_font(&self.cfg, self.font_size);
             r.window.request_redraw();
         }
+        self.send(ClientMsg::FontSize(self.font_size));
         self.sync_size();
     }
 
@@ -267,19 +383,16 @@ impl App {
                     "0" => self.set_font_size(self.cfg.font.size),
                     "q" | "w" => el.exit(),
                     "n" => open_new_window(),
+                    "," => self.send(ClientMsg::OpenSettings),
                     _ => {}
                 }
             }
             return;
         }
-        let (left_alt, right_alt) = self.cfg.option_as_alt.sides();
         // Option never composes a character on named keys, so either side is Alt there.
         let named = matches!(ev.logical_key, WKey::Named(_));
         let alt = if cfg!(target_os = "macos") {
-            (named && m.alt_key())
-                || (left_alt && self.mods.lalt_state() == ModifiersKeyState::Pressed)
-                || (right_alt && self.mods.ralt_state() == ModifiersKeyState::Pressed)
-                || (left_alt && right_alt && m.alt_key())
+            (named && m.alt_key()) || self.option_side_pressed()
         } else {
             m.alt_key()
         };
@@ -341,6 +454,14 @@ impl App {
                 };
                 KeyCode::Char(s)
             }
+            WKey::Dead(Some(c)) if alt || ctrl => {
+                let c = match ev.key_without_modifiers() {
+                    WKey::Character(raw) => raw.chars().next().unwrap_or(*c),
+                    _ => *c,
+                };
+                let c = if shift && c.is_alphabetic() { c.to_ascii_uppercase() } else { c };
+                KeyCode::Char(c)
+            }
             _ => return,
         };
         let mods = Mods { ctrl, alt, shift, sup: m.super_key() };
@@ -393,11 +514,14 @@ impl ApplicationHandler<UserEv> for App {
             macos::set_blur(&window, self.cfg.window.background_blur);
         }
         #[cfg(target_os = "macos")]
-        if self.cfg.window.opacity() < 1.0 {
-            // Paint the theme background right away (before the first frame arrives).
-            let bg = crate::theme::Theme::load(&self.cfg.theme).background;
-            macos::set_background(&window, bg, self.cfg.window.opacity());
-            self.window_bg = Some(bg);
+        {
+            let theme = crate::theme::Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
+            macos::set_app_icon(&theme);
+            if self.cfg.window.opacity() < 1.0 {
+                // Paint the theme background right away (before the first frame arrives).
+                macos::set_background(&window, theme.background, self.cfg.window.opacity());
+                self.window_bg = Some(theme.background);
+            }
         }
         match Renderer::new(window, &self.cfg, self.font_size) {
             Ok(r) => self.renderer = Some(r),
@@ -407,6 +531,7 @@ impl ApplicationHandler<UserEv> for App {
                 return;
             }
         }
+        self.sync_ime_allowed();
         self.sync_size();
     }
 
@@ -425,8 +550,34 @@ impl ApplicationHandler<UserEv> for App {
                 let size = self.font_size;
                 self.set_font_size(size);
             }
-            WindowEvent::ModifiersChanged(m) => self.mods = m,
-            WindowEvent::Focused(f) => self.send(ClientMsg::WindowFocus(f)),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m;
+                self.sync_ime_allowed();
+            }
+            WindowEvent::Focused(f) => {
+                if !f {
+                    self.ime_preedit = false;
+                    self.sync_ime_allowed();
+                }
+                self.send(ClientMsg::WindowFocus(f));
+            }
+            WindowEvent::Ime(ime) => match ime {
+                Ime::Enabled | Ime::Disabled => {
+                    self.ime_preedit = false;
+                }
+                Ime::Preedit(s, _) => {
+                    self.ime_preedit = !s.is_empty();
+                }
+                Ime::Commit(text) => {
+                    self.ime_preedit = false;
+                    self.sync_ime_allowed();
+                    for ch in text.chars() {
+                        if !ch.is_control() {
+                            self.send(ClientMsg::Key(Key { code: KeyCode::Char(ch), mods: Mods::default() }));
+                        }
+                    }
+                }
+            },
             WindowEvent::CursorMoved { position, .. } => self.pointer = (position.x, position.y),
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let Some(r) = &self.renderer else { return };
@@ -537,6 +688,7 @@ pub fn run(session: Option<String>) -> anyhow::Result<()> {
         window_bg: None,
         pointer: (0.0, 0.0),
         scroll_acc: 0.0,
+        ime_preedit: false,
     };
     let _ = &app.proxy;
     event_loop.run_app(&mut app)?;

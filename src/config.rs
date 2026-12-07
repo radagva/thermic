@@ -180,6 +180,8 @@ pub struct StatusConfig {
     pub show_session: bool,
     /// Show the prefix key (e.g. `C-a`) as a badge while the prefix is active.
     pub show_prefix: bool,
+    /// Show the current terminal font size left of the bell.
+    pub show_font_size: bool,
     /// Window label formats. Placeholders: {index} {name}
     pub window_format: String,
     pub window_current_format: String,
@@ -205,6 +207,7 @@ impl Default for StatusConfig {
             }],
             show_session: true,
             show_prefix: true,
+            show_font_size: true,
             window_format: "{index}:{name}".into(),
             window_current_format: "{index}:{name}".into(),
             window_current_bold: true,

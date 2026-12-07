@@ -1,4 +1,4 @@
-//! Key spec parsing ("C-a"), default bindings, and encoding keys to PTY bytes.
+//! Key spec parsing ("C-a"), default bindings, dead-key composition, and encoding keys to PTY bytes.
 
 use crate::config::KeyConfig;
 use crate::protocol::{Key, KeyCode, Mods, Named};
@@ -185,6 +185,119 @@ impl Bindings {
     }
 }
 
+/// Active macOS Option dead-key state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeadAccent {
+    /// Option + n -> tilde (~): n -> ñ, a -> ã, o -> õ
+    Tilde,
+    /// Option + e -> acute (´): a -> á, e -> é, i -> í, o -> ó, u -> ú
+    Acute,
+}
+/// Stateful composer for macOS Option + dead-key sequences (`M-n` then `n` -> `ñ`, `M-e` then vowel).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DeadKeyComposer {
+    pending: Option<DeadAccent>,
+}
+
+impl DeadKeyComposer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn clear(&mut self) {
+        self.pending = None;
+    }
+
+    fn compose_char(accent: DeadAccent, c: char) -> Option<char> {
+        match accent {
+            DeadAccent::Tilde => match c {
+                'n' => Some('ñ'),
+                'N' => Some('Ñ'),
+                'a' => Some('ã'),
+                'A' => Some('Ã'),
+                'o' => Some('õ'),
+                'O' => Some('Õ'),
+                _ => None,
+            },
+            DeadAccent::Acute => match c {
+                'a' => Some('á'),
+                'A' => Some('Á'),
+                'e' => Some('é'),
+                'E' => Some('É'),
+                'i' => Some('í'),
+                'I' => Some('Í'),
+                'o' => Some('ó'),
+                'O' => Some('Ó'),
+                'u' => Some('ú'),
+                'U' => Some('Ú'),
+                _ => None,
+            },
+        }
+    }
+
+    fn fallback_dead_key(accent: DeadAccent) -> Key {
+        let c = match accent {
+            DeadAccent::Tilde => 'n',
+            DeadAccent::Acute => 'e',
+        };
+        Key {
+            code: KeyCode::Char(c),
+            mods: Mods { alt: true, ..Default::default() },
+        }
+    }
+
+    /// Feed a key event. Returns `Some(Vec<Key>)` to process/encode now, or `None` if waiting
+    /// for the next character after arming a dead key.
+    pub fn step(&mut self, key: Key) -> Option<Vec<Key>> {
+        let norm = normalize(key);
+
+        // Arm dead key on Option+n or Option+e (without Ctrl or Super).
+        if !norm.mods.ctrl
+            && !norm.mods.sup
+            && norm.mods.alt
+            && matches!(norm.code, KeyCode::Char('n' | 'e'))
+        {
+            let next_accent = match norm.code {
+                KeyCode::Char('n') => DeadAccent::Tilde,
+                KeyCode::Char('e') => DeadAccent::Acute,
+                _ => unreachable!(),
+            };
+
+            let mut emitted = Vec::new();
+            if let Some(prev) = self.pending.take() {
+                // Pressing a dead key twice in a row flushes the previous one first.
+                emitted.push(Self::fallback_dead_key(prev));
+            }
+            self.pending = Some(next_accent);
+            return if emitted.is_empty() { None } else { Some(emitted) };
+        }
+
+        let Some(accent) = self.pending.take() else {
+            return Some(vec![norm]);
+        };
+
+        // If a dead key is active and the next key is an unmodified (or Shift-only) character,
+        // attempt composition.
+        if !norm.mods.ctrl && !norm.mods.alt && !norm.mods.sup {
+            if let KeyCode::Char(c) = norm.code {
+                if let Some(composed) = Self::compose_char(accent, c) {
+                    return Some(vec![Key {
+                        code: KeyCode::Char(composed),
+                        mods: Mods::default(),
+                    }]);
+                }
+            }
+        }
+
+        // Non-composing follow-up: emit the original Option+key first, then this key.
+        Some(vec![Self::fallback_dead_key(accent), norm])
+    }
+}
+
 /// Human description of an action for the key list.
 pub fn describe(action: &str) -> String {
     let fixed = match action {
@@ -234,6 +347,7 @@ pub fn describe(action: &str) -> String {
         "paste" => "paste clipboard",
         "detach" => "detach (close window)",
         "reload-config" => "reload config",
+        "settings" => "open settings",
         "send-prefix" => "send the prefix key",
         _ => "",
     };
@@ -444,5 +558,58 @@ mod tests {
     fn shifted_chars_match() {
         let sent = Key { code: KeyCode::Char('%'), mods: Mods { shift: true, ..Default::default() } };
         assert_eq!(normalize(sent), parse_key("%").unwrap());
+    }
+
+    #[test]
+    fn composes_option_n_to_enie_and_vowels() {
+        let mut composer = DeadKeyComposer::new();
+        assert!(!composer.is_pending());
+        assert_eq!(composer.step(parse_key("M-n").unwrap()), None);
+        assert!(composer.is_pending());
+        let out = composer.step(parse_key("n").unwrap()).unwrap();
+        assert!(!composer.is_pending());
+        assert_eq!(out, vec![Key { code: KeyCode::Char('ñ'), mods: Mods::default() }]);
+        assert_eq!(encode(out[0], false), "ñ".as_bytes().to_vec());
+
+        assert_eq!(composer.step(parse_key("M-n").unwrap()), None);
+        let out_upper = composer.step(Key { code: KeyCode::Char('N'), mods: Mods { shift: true, ..Default::default() } }).unwrap();
+        assert_eq!(out_upper, vec![Key { code: KeyCode::Char('Ñ'), mods: Mods::default() }]);
+
+        assert_eq!(composer.step(parse_key("M-n").unwrap()), None);
+        let out_a = composer.step(parse_key("a").unwrap()).unwrap();
+        assert_eq!(out_a, vec![Key { code: KeyCode::Char('ã'), mods: Mods::default() }]);
+    }
+
+    #[test]
+    fn composes_option_e_vowels_and_falls_back_on_non_vowel() {
+        let mut composer = DeadKeyComposer::new();
+        for (v, expected) in [
+            ('a', 'á'), ('e', 'é'), ('i', 'í'), ('o', 'ó'), ('u', 'ú'),
+            ('A', 'Á'), ('E', 'É'), ('I', 'Í'), ('O', 'Ó'), ('U', 'Ú'),
+        ] {
+            assert_eq!(composer.step(parse_key("M-e").unwrap()), None);
+            let out = composer.step(Key { code: KeyCode::Char(v), mods: Mods::default() }).unwrap();
+            assert_eq!(out, vec![Key { code: KeyCode::Char(expected), mods: Mods::default() }]);
+            assert_eq!(encode(out[0], false), expected.to_string().as_bytes().to_vec());
+        }
+
+        // Consecutive dead key flushes the first M-e and arms the second.
+        assert_eq!(composer.step(parse_key("M-e").unwrap()), None);
+        let flushed = composer.step(parse_key("M-n").unwrap()).unwrap();
+        assert_eq!(flushed, vec![parse_key("M-e").unwrap()]);
+        let out_n = composer.step(parse_key("n").unwrap()).unwrap();
+        assert_eq!(out_n, vec![Key { code: KeyCode::Char('ñ'), mods: Mods::default() }]);
+
+        // Non-composing follow-up flushes M-e (`\x1be`) followed by `x`.
+        assert_eq!(composer.step(parse_key("M-e").unwrap()), None);
+        let fallback = composer.step(parse_key("x").unwrap()).unwrap();
+        let bytes: Vec<u8> = fallback.into_iter().flat_map(|k| encode(k, false)).collect();
+        assert_eq!(bytes, b"\x1bex".to_vec());
+
+        // Clear drops pending dead key state.
+        assert_eq!(composer.step(parse_key("M-e").unwrap()), None);
+        assert!(composer.is_pending());
+        composer.clear();
+        assert!(!composer.is_pending());
     }
 }
