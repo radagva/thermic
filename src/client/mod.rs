@@ -114,92 +114,48 @@ mod macos {
         }
     }
 
-    /// Render the `>_` tile icon in `theme`'s colors and set it as the Dock icon.
-    pub fn set_app_icon(theme: &crate::theme::Theme) {
-        const S: usize = 256;
-        const SCALE: f32 = S as f32 / 1024.0;
-        let bg_top = theme.background.mix(theme.foreground, 0.05);
-        let bg_bot = theme.background;
-        let edge = theme.background.mix(theme.foreground, 0.16);
-        let accent = theme.ui_accent();
-        let fg = theme.foreground;
-        let ask = theme.ui_ask();
+    const DOCK_ICON_PNG: &[u8] = include_bytes!("../../assets/icon-dock.png");
 
-        let rrect = |px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32| -> f32 {
-            let qx = (px - cx).abs() - hw + r;
-            let qy = (py - cy).abs() - hh + r;
-            qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
-        };
-        let capsule = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, r: f32| -> f32 {
-            let (dx, dy) = (bx - ax, by - ay);
-            let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-            (px - ax - t * dx).hypot(py - ay - t * dy) - r
-        };
-        let cov = |d: f32| (0.5 - d * SCALE).clamp(0.0, 1.0);
-        let mix_f = |a: [f32; 3], b: crate::theme::Rgb, t: f32| -> [f32; 3] {
-            [
-                a[0] + (b.0 as f32 - a[0]) * t,
-                a[1] + (b.1 as f32 - a[1]) * t,
-                a[2] + (b.2 as f32 - a[2]) * t,
-            ]
-        };
-
-        let mut rgba = vec![0u8; S * S * 4];
-        for y in 0..S {
-            let py = (y as f32 + 0.5) / SCALE;
-            let bg = bg_top.mix(bg_bot, y as f32 / S as f32);
-            for x in 0..S {
-                let px = (x as f32 + 0.5) / SCALE;
-                let d_tile = rrect(px, py, 512.0, 512.0, 412.0, 412.0, 185.0);
-                let a = cov(d_tile);
-                if a <= 0.0 {
-                    continue;
-                }
-                let mut col = [bg.0 as f32, bg.1 as f32, bg.2 as f32];
-                col = mix_f(col, edge, cov((d_tile + 2.0).abs() - 1.5));
-                let d_chev = capsule(px, py, 300.0, 360.0, 470.0, 512.0, 34.0)
-                    .min(capsule(px, py, 470.0, 512.0, 300.0, 664.0, 34.0));
-                col = mix_f(col, accent, cov(d_chev));
-                col = mix_f(col, fg, cov(rrect(px, py, 640.0, 650.0, 120.0, 30.0, 30.0)));
-                col = mix_f(col, ask, cov((px - 720.0).hypot(py - 330.0) - 46.0));
-
-                let i = (y * S + x) * 4;
-                // NSBitmapImageRep with alpha expects premultiplied RGBA.
-                rgba[i] = (col[0] * a).round() as u8;
-                rgba[i + 1] = (col[1] * a).round() as u8;
-                rgba[i + 2] = (col[2] * a).round() as u8;
-                rgba[i + 3] = (a * 255.0).round() as u8;
-            }
-        }
-
+    /// Check whether this process is running from inside a `.app` bundle.
+    fn running_from_app_bundle() -> bool {
         unsafe {
-            let mut ptr = rgba.as_mut_ptr();
-            let cs: *mut AnyObject = msg_send![
-                class!(NSString),
-                stringWithUTF8String: c"NSCalibratedRGBColorSpace".as_ptr()
+            let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+            if bundle.is_null() {
+                return false;
+            }
+            let path: *mut AnyObject = msg_send![bundle, bundlePath];
+            if path.is_null() {
+                return false;
+            }
+            let cstr: *const std::ffi::c_char = msg_send![path, UTF8String];
+            if cstr.is_null() {
+                return false;
+            }
+            std::ffi::CStr::from_ptr(cstr).to_string_lossy().ends_with(".app")
+        }
+    }
+
+    /// Set the Dock icon when launched as a standalone CLI binary (outside `thermic.app`).
+    /// Inside `thermic.app`, leave the bundle's native macOS icon (`Assets.car` / `.icns`) untouched.
+    pub fn set_app_icon() {
+        if running_from_app_bundle() {
+            return;
+        }
+        unsafe {
+            let data: *mut AnyObject = msg_send![
+                class!(NSData),
+                dataWithBytes: DOCK_ICON_PNG.as_ptr() as *const std::ffi::c_void,
+                length: DOCK_ICON_PNG.len()
             ];
-            let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
-            let rep: *mut AnyObject = msg_send![
-                rep,
-                initWithBitmapDataPlanes: &mut ptr,
-                pixelsWide: S as isize,
-                pixelsHigh: S as isize,
-                bitsPerSample: 8isize,
-                samplesPerPixel: 4isize,
-                hasAlpha: Bool::YES,
-                isPlanar: Bool::NO,
-                colorSpaceName: cs,
-                bytesPerRow: (S * 4) as isize,
-                bitsPerPixel: 32isize
-            ];
-            if !rep.is_null() {
-                let img: *mut AnyObject = msg_send![class!(NSImage), alloc];
-                let img: *mut AnyObject = msg_send![img, init];
-                let _: () = msg_send![img, addRepresentation: rep];
+            if data.is_null() {
+                return;
+            }
+            let img: *mut AnyObject = msg_send![class!(NSImage), alloc];
+            let img: *mut AnyObject = msg_send![img, initWithData: data];
+            if !img.is_null() {
                 let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                 let _: () = msg_send![app, setApplicationIconImage: img];
                 let _: () = msg_send![img, release];
-                let _: () = msg_send![rep, release];
             }
         }
     }
@@ -335,13 +291,13 @@ impl App {
                 (false, true) => O::OnlyRight,
                 (false, false) => O::None,
             });
-            let theme = crate::theme::Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
+            let theme = crate::theme::Theme::from_config(&self.cfg);
             let bg = self.window_bg.unwrap_or(theme.background);
             // Opaque windows still get the color so the title bar area matches.
             macos::set_background(&r.window, bg, w.opacity());
             self.window_bg = Some(bg);
             macos::set_blur(&r.window, if w.opacity() < 1.0 { w.background_blur } else { 0 });
-            macos::set_app_icon(&theme);
+            macos::set_app_icon();
         }
         r.window.request_redraw();
         self.sync_ime_allowed();
@@ -515,8 +471,8 @@ impl ApplicationHandler<UserEv> for App {
         }
         #[cfg(target_os = "macos")]
         {
-            let theme = crate::theme::Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
-            macos::set_app_icon(&theme);
+            let theme = crate::theme::Theme::from_config(&self.cfg);
+            macos::set_app_icon();
             if self.cfg.window.opacity() < 1.0 {
                 // Paint the theme background right away (before the first frame arrives).
                 macos::set_background(&window, theme.background, self.cfg.window.opacity());

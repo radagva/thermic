@@ -251,21 +251,111 @@ impl Theme {
                 names.extend(rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
             }
         }
-        names.sort_by_key(|s| s.to_ascii_lowercase());
+        names.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()).then_with(|| a.cmp(b)));
         names.dedup();
         names
     }
 
-    pub fn load(name: &str) -> Theme {
+    pub fn all_names_with_config(cfg: &crate::config::Config) -> Vec<String> {
+        let mut names = Self::all_names();
+        names.extend(cfg.themes.keys().cloned());
+        names.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()).then_with(|| a.cmp(b)));
+        names.dedup();
+        names
+    }
+
+    pub fn try_load(name: &str) -> Option<Theme> {
         for p in Self::search_paths(name) {
             if let Ok(s) = std::fs::read_to_string(&p) {
-                return Self::parse_ghostty(&s);
+                return Some(Self::parse_ghostty(&s));
             }
         }
-        Self::builtin(name).unwrap_or_else(|| {
+        Self::builtin(name)
+    }
+
+    fn apply_config(&mut self, tc: &crate::config::ThemeConfig) {
+        let parse = |field: &str, v: &Option<String>| -> Option<Rgb> {
+            let s = v.as_deref()?.trim();
+            Rgb::parse(s).or_else(|| {
+                log::warn!("bad color for theme {field}: {s}");
+                None
+            })
+        };
+        if let Some(c) = parse("background", &tc.background) {
+            self.background = c;
+        }
+        if let Some(c) = parse("foreground", &tc.foreground) {
+            self.foreground = c;
+        }
+        if let Some(c) = parse("cursor", &tc.cursor) {
+            self.cursor = c;
+        }
+        if let Some(c) = parse("selection_bg", &tc.selection_bg) {
+            self.selection_bg = c;
+        }
+        if let Some(c) = parse("selection_fg", &tc.selection_fg) {
+            self.selection_fg = Some(c);
+        }
+        if let Some(pal) = &tc.palette {
+            match pal {
+                crate::config::PaletteSpec::List(list) => {
+                    for (i, s) in list.iter().enumerate().take(256) {
+                        if let Some(c) = Rgb::parse(s) {
+                            self.palette[i] = c;
+                        } else {
+                            log::warn!("bad color in theme palette[{i}]: {s}");
+                        }
+                    }
+                }
+                crate::config::PaletteSpec::Map(map) => {
+                    for (k, s) in map {
+                        if let Ok(i) = k.trim().parse::<usize>()
+                            && i < 256
+                        {
+                            if let Some(c) = Rgb::parse(s) {
+                                self.palette[i] = c;
+                            } else {
+                                log::warn!("bad color in theme palette[{i}]: {s}");
+                            }
+                        } else {
+                            log::warn!("bad palette index in [themes]: {k}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_inner(name: &str, cfg: &crate::config::Config, depth: u8) -> (Theme, crate::config::UiColors) {
+        let tc = cfg.theme_config(name);
+        let (mut theme, mut ui) = if let Some(base) = tc.and_then(|t| t.base.as_deref())
+            && depth < 4
+        {
+            Self::resolve_inner(base, cfg, depth + 1)
+        } else if let Some(t) = Self::try_load(name) {
+            (t, crate::config::UiColors::default())
+        } else if tc.is_some() {
+            (Self::builtin("thermic-dark").unwrap(), crate::config::UiColors::default())
+        } else {
             log::warn!("theme '{name}' not found, using thermic-dark");
-            Self::builtin("thermic-dark").unwrap()
-        })
+            (Self::builtin("thermic-dark").unwrap(), crate::config::UiColors::default())
+        };
+        if let Some(tc) = tc {
+            theme.apply_config(tc);
+            ui = ui.merge(&tc.ui);
+            if let Some(c) = &tc.colors {
+                ui = ui.merge(c);
+            }
+        }
+        (theme, ui)
+    }
+
+    /// Resolve the active theme from `cfg`, combining base/built-in/Ghostty palettes,
+    /// `[themes.<name>]` custom theme overrides, global `[colors]`, and per-theme `[themes.<name>.colors]`.
+    pub fn from_config(cfg: &crate::config::Config) -> Theme {
+        let (theme, theme_ui) = Self::resolve_inner(&cfg.theme, cfg, 0);
+        let merged = cfg.colors.merge(&theme_ui);
+        theme.with_ui(&merged)
     }
 
     pub fn parse_ghostty(src: &str) -> Theme {
@@ -392,5 +482,98 @@ mod tests {
         assert_eq!(nord.background, Rgb(0x2e, 0x34, 0x40));
         let mochalate = Theme::builtin("mochalate").unwrap();
         assert_eq!(mochalate.background, Rgb(0x1c, 0x18, 0x15));
+    }
+
+    #[test]
+    fn per_theme_colors_do_not_bleed_across_themes() {
+        let mut cfg: crate::config::Config = toml::from_str(
+            r##"
+theme = "nord"
+
+[colors]
+bar_bg = "default"
+
+[themes.nord.colors]
+accent = "#88c0d0"
+muted = "#616e88"
+
+[themes.gruvbox-dark.colors]
+accent = "#fabd2f"
+"##,
+        )
+        .unwrap();
+
+        let nord = Theme::from_config(&cfg);
+        assert_eq!(nord.ui_accent(), Rgb(0x88, 0xc0, 0xd0));
+        assert_eq!(nord.ui_muted(), Rgb(0x61, 0x6e, 0x88));
+        assert_eq!(nord.ui_bar_bg(), nord.background);
+
+        cfg.theme = "gruvbox-dark".into();
+        let gruv = Theme::from_config(&cfg);
+        assert_eq!(gruv.ui_accent(), Rgb(0xfa, 0xbd, 0x2f));
+        assert_ne!(gruv.ui_muted(), Rgb(0x61, 0x6e, 0x88));
+        assert_eq!(gruv.ui_bar_bg(), gruv.background);
+    }
+
+    #[test]
+    fn custom_theme_from_config_group() {
+        let cfg: crate::config::Config = toml::from_str(
+            r##"
+theme = "my-ocean"
+
+[themes.my-ocean]
+background = "#0b1220"
+foreground = "#dbeafe"
+cursor = "#38bdf8"
+selection_bg = "#1e3a5f"
+selection_fg = "#ffffff"
+palette = ["#0b1220", "#f87171", "#4ade80", "#fbbf24", "#38bdf8"]
+border = "#1e293b"
+
+[themes.my-ocean.colors]
+accent = "#38bdf8"
+bar_bg = "default"
+"##,
+        )
+        .unwrap();
+
+        let t = Theme::from_config(&cfg);
+        assert_eq!(t.background, Rgb(0x0b, 0x12, 0x20));
+        assert_eq!(t.foreground, Rgb(0xdb, 0xea, 0xfe));
+        assert_eq!(t.cursor, Rgb(0x38, 0xbd, 0xf8));
+        assert_eq!(t.selection_bg, Rgb(0x1e, 0x3a, 0x5f));
+        assert_eq!(t.selection_fg, Some(Rgb(0xff, 0xff, 0xff)));
+        assert_eq!(t.palette[1], Rgb(0xf8, 0x71, 0x71));
+        assert_eq!(t.palette[4], Rgb(0x38, 0xbd, 0xf8));
+        assert_eq!(t.ui_border(), Rgb(0x1e, 0x29, 0x3b));
+        assert_eq!(t.ui_accent(), Rgb(0x38, 0xbd, 0xf8));
+        assert_eq!(t.ui_bar_bg(), t.background);
+        assert!(Theme::all_names_with_config(&cfg).contains(&"my-ocean".to_string()));
+    }
+
+    #[test]
+    fn custom_theme_inherits_base_and_supports_palette_map() {
+        let cfg: crate::config::Config = toml::from_str(
+            r##"
+theme = "nord-custom"
+
+[themes.nord.colors]
+muted = "#616e88"
+
+[themes.nord-custom]
+base = "nord"
+palette = { "4" = "#5e81ac" }
+
+[themes.nord-custom.colors]
+accent = "#8fbcbb"
+"##,
+        )
+        .unwrap();
+
+        let t = Theme::from_config(&cfg);
+        assert_eq!(t.background, Rgb(0x2e, 0x34, 0x40));
+        assert_eq!(t.palette[4], Rgb(0x5e, 0x81, 0xac));
+        assert_eq!(t.ui_muted(), Rgb(0x61, 0x6e, 0x88));
+        assert_eq!(t.ui_accent(), Rgb(0x8f, 0xbc, 0xbb));
     }
 }

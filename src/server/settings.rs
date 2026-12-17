@@ -190,7 +190,7 @@ pub(super) struct SettingsUi {
 
 impl SettingsUi {
     pub fn from_config(cfg: &Config) -> Self {
-        let mut themes = Theme::all_names();
+        let mut themes = Theme::all_names_with_config(cfg);
         if !themes.iter().any(|t| t == &cfg.theme) {
             themes.insert(0, cfg.theme.clone());
         }

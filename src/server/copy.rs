@@ -2,11 +2,12 @@
 
 use super::*;
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Boundary, Column, Direction, Point, Side};
+use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::vi_mode::ViMotion;
+use alacritty_terminal::vte::ansi::{Color, NamedColor};
 
 pub(super) fn vi_scroll<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>, lines: i32) {
     let old = term.grid().display_offset() as i32;
@@ -39,6 +40,132 @@ fn toggle_selection<T: alacritty_terminal::event::EventListener>(term: &mut Term
             term.selection = Some(s);
         }
     }
+}
+
+fn is_scrollbar_glyph(c: char) -> bool {
+    matches!(
+        c,
+        '│' | '┃'
+            | '║'
+            | '┆'
+            | '┇'
+            | '┊'
+            | '┋'
+            | '╎'
+            | '╏'
+            | '╵'
+            | '╷'
+            | '╹'
+            | '╻'
+            | '╽'
+            | '╿'
+            | '█'
+            | '▉'
+            | '▊'
+            | '▋'
+            | '▌'
+            | '▍'
+            | '▎'
+            | '▏'
+            | '▐'
+            | '▕'
+            | '░'
+            | '▒'
+            | '▓'
+            | '▀'
+            | '▄'
+    )
+}
+
+/// Detect a 1-column left-edge TUI scrollbar (glyphs or colored space track/thumb)
+/// at column 0 of the visible terminal grid.
+fn has_left_scrollbar<T: alacritty_terminal::event::EventListener>(term: &Term<T>) -> bool {
+    let rows = term.screen_lines();
+    let cols = term.columns();
+    if rows == 0 || cols < 2 {
+        return false;
+    }
+    let grid = term.grid();
+    let off = grid.display_offset() as i32;
+    let mut marks = 0usize;
+    let mut has_content = false;
+    for r in 0..rows {
+        let line = Line(r as i32 - off);
+        let c0 = &grid[line][Column(0)];
+        let is_bg_bar = c0.c == ' ' && c0.bg != Color::Named(NamedColor::Background);
+        if is_scrollbar_glyph(c0.c) || is_bg_bar {
+            marks += 1;
+        } else if c0.c != ' ' {
+            return false;
+        }
+        if !has_content {
+            for col in 1..cols {
+                if grid[line][Column(col)].c != ' ' {
+                    has_content = true;
+                    break;
+                }
+            }
+        }
+    }
+    has_content && marks >= 2
+}
+
+/// Strip a left-edge TUI scrollbar column (if present) and remove trailing spaces
+/// and trailing empty lines from yanked text.
+fn clean_yank(text: &str, strip_col0: bool, skip_first_line: bool) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    while lines.last().is_some_and(|l| l.trim_end().is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+
+    // Also detect glyph-based left scrollbars directly from the yanked text
+    // (e.g. if the selection spanned scrollback above the visible viewport).
+    let mut has_glyph = false;
+    let glyph_col = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| !l.is_empty() && !(skip_first_line && *i == 0))
+        .all(|(_, l)| {
+            let Some(first) = l.chars().next() else { return true };
+            if is_scrollbar_glyph(first) {
+                has_glyph = true;
+                true
+            } else {
+                first == ' '
+            }
+        });
+    let strip = strip_col0 || (glyph_col && has_glyph);
+
+    let cleaned: Vec<&str> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let l = if strip && !(skip_first_line && i == 0) {
+                if let Some(first) = l.chars().next() {
+                    &l[first.len_utf8()..]
+                } else {
+                    l
+                }
+            } else {
+                l
+            };
+            l.trim_end()
+        })
+        .collect();
+
+    cleaned.join("\n")
+}
+
+fn yank_selection<T: alacritty_terminal::event::EventListener>(term: &Term<T>) -> Option<String> {
+    let raw = term.selection_to_string()?;
+    let strip_col0 = has_left_scrollbar(term);
+    let skip_first = term.selection.as_ref().is_some_and(|s| {
+        s.ty == SelectionType::Simple && s.to_range(term).is_some_and(|r| r.start.column.0 > 0)
+    });
+    Some(clean_yank(&raw, strip_col0, skip_first))
 }
 
 fn exit_copy<T: alacritty_terminal::event::EventListener>(term: &mut Term<T>) {
@@ -149,7 +276,7 @@ impl Server {
                 KeyCode::Char('v') => toggle_selection(&mut term, SelectionType::Simple),
                 KeyCode::Char('V') => toggle_selection(&mut term, SelectionType::Lines),
                 KeyCode::Char('y') | KeyCode::Named(Named::Enter) => {
-                    if let Some(text) = term.selection_to_string() {
+                    if let Some(text) = yank_selection(&term) {
                         clipboard_set(&text);
                         msg = Some(format!("copied {} chars", text.chars().count()));
                     }
@@ -161,7 +288,7 @@ impl Server {
                     let mut s = Selection::new(SelectionType::Lines, p, Side::Left);
                     s.include_all();
                     term.selection = Some(s);
-                    if let Some(text) = term.selection_to_string() {
+                    if let Some(text) = yank_selection(&term) {
                         clipboard_set(&text);
                         msg = Some("copied line".to_string());
                     }
@@ -216,5 +343,28 @@ impl Server {
             self.message(cid, format!("pattern not found: {pat}"));
         }
         self.mark_pane_dirty(pid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_yank;
+
+    #[test]
+    fn strips_left_scrollbar_and_trailing_empty_content() {
+        let raw = "█  hello world   \n█  foo bar\n   baz   \n   \n\n";
+        assert_eq!(clean_yank(raw, false, false), "  hello world\n  foo bar\n  baz");
+    }
+
+    #[test]
+    fn strips_colored_space_scrollbar_with_simple_selection() {
+        let raw = "  hello world   \n   foo bar\n   baz   \n";
+        assert_eq!(clean_yank(raw, true, true), "  hello world\n  foo bar\n  baz");
+    }
+
+    #[test]
+    fn preserves_normal_code_without_scrollbar() {
+        let raw = "fn main() {   \n    println!(\"hi\");  \n}\n\n";
+        assert_eq!(clean_yank(raw, false, false), "fn main() {\n    println!(\"hi\");\n}");
     }
 }

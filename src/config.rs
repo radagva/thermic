@@ -20,6 +20,8 @@ pub struct Config {
     pub keys: KeyConfig,
     pub status: StatusConfig,
     pub colors: UiColors,
+    /// Per-theme overrides and custom themes: `[themes.<name>]` / `[themes.<name>.colors]`.
+    pub themes: HashMap<String, ThemeConfig>,
     pub agents: AgentConfig,
     pub floating: FloatingConfig,
     pub persistence: PersistenceConfig,
@@ -43,6 +45,7 @@ impl Default for Config {
             keys: KeyConfig::default(),
             status: StatusConfig::default(),
             colors: UiColors::default(),
+            themes: HashMap::new(),
             agents: AgentConfig::default(),
             floating: FloatingConfig::default(),
             persistence: PersistenceConfig::default(),
@@ -261,6 +264,73 @@ pub struct UiColors {
     pub ask: Option<String>,
     pub done: Option<String>,
     pub busy: Option<String>,
+}
+
+impl UiColors {
+    pub fn merge(&self, over: &UiColors) -> UiColors {
+        let pick = |a: &Option<String>, b: &Option<String>| b.clone().or_else(|| a.clone());
+        UiColors {
+            accent: pick(&self.accent, &over.accent),
+            bar_bg: pick(&self.bar_bg, &over.bar_bg),
+            bar_fg: pick(&self.bar_fg, &over.bar_fg),
+            muted: pick(&self.muted, &over.muted),
+            border: pick(&self.border, &over.border),
+            border_active: pick(&self.border_active, &over.border_active),
+            popup_border: pick(&self.popup_border, &over.popup_border),
+            menu_bg: pick(&self.menu_bg, &over.menu_bg),
+            window_fg: pick(&self.window_fg, &over.window_fg),
+            window_bg: pick(&self.window_bg, &over.window_bg),
+            window_current_fg: pick(&self.window_current_fg, &over.window_current_fg),
+            window_current_bg: pick(&self.window_current_bg, &over.window_current_bg),
+            session_fg: pick(&self.session_fg, &over.session_fg),
+            session_bg: pick(&self.session_bg, &over.session_bg),
+            session_prefix_fg: pick(&self.session_prefix_fg, &over.session_prefix_fg),
+            session_prefix_bg: pick(&self.session_prefix_bg, &over.session_prefix_bg),
+            ask: pick(&self.ask, &over.ask),
+            done: pick(&self.done, &over.done),
+            busy: pick(&self.busy, &over.busy),
+        }
+    }
+}
+
+/// Terminal palette overrides in `[themes.<name>]`: either a list `["#...", ...]`
+/// (starting at index 0) or a map `{ "0" = "#...", "4" = "#..." }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum PaletteSpec {
+    List(Vec<String>),
+    Map(HashMap<String, String>),
+}
+
+/// Per-theme customization or custom theme definition under `[themes.<name>]`.
+/// UI colors can be set under `[themes.<name>.colors]` or directly under `[themes.<name>]`.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct ThemeConfig {
+    /// Optional base theme name to inherit palette and UI colors from.
+    pub base: Option<String>,
+    pub background: Option<String>,
+    pub foreground: Option<String>,
+    #[serde(alias = "cursor_color", alias = "cursor-color")]
+    pub cursor: Option<String>,
+    #[serde(alias = "selection_background", alias = "selection-background")]
+    pub selection_bg: Option<String>,
+    #[serde(alias = "selection_foreground", alias = "selection-foreground")]
+    pub selection_fg: Option<String>,
+    pub palette: Option<PaletteSpec>,
+    /// Nested UI colors (`[themes.<name>.colors]`).
+    pub colors: Option<UiColors>,
+    /// Flat UI color keys placed directly under `[themes.<name>]`.
+    #[serde(flatten)]
+    pub ui: UiColors,
+}
+
+impl Config {
+    pub fn theme_config(&self, name: &str) -> Option<&ThemeConfig> {
+        self.themes
+            .get(name)
+            .or_else(|| self.themes.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -425,7 +425,7 @@ pub fn run(foreground: bool) -> anyhow::Result<()> {
 
     let cfg = Config::load();
     let mut srv = Server {
-        theme: Theme::load(&cfg.theme).with_ui(&cfg.colors),
+        theme: Theme::from_config(&cfg),
         binds: Bindings::from_config(&cfg.keys),
         cfg,
         sessions: vec![],
@@ -1805,7 +1805,7 @@ impl Server {
             Ok(c) => self.cfg = c,
             Err(e) => return self.message(cid, e),
         }
-        self.theme = Theme::load(&self.cfg.theme).with_ui(&self.cfg.colors);
+        self.theme = Theme::from_config(&self.cfg);
         self.binds = Bindings::from_config(&self.cfg.keys);
         self.start_plugins();
         let ids: Vec<u64> = self.sessions.iter().map(|s| s.id).collect();
@@ -1932,7 +1932,7 @@ mod tests {
         let (tx, _rx) = unbounded::<Ev>();
         let (wtx, _wrx) = crossbeam_channel::bounded::<ServerMsg>(16);
         let mut srv = Server {
-            theme: Theme::load(&cfg.theme).with_ui(&cfg.colors),
+            theme: Theme::from_config(&cfg),
             binds: Bindings::from_config(&cfg.keys),
             cfg,
             sessions: vec![],

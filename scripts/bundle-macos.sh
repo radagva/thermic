@@ -14,14 +14,20 @@ ROOT=$PWD
 APP="$ROOT/target/release/thermic.app"
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 
+echo "==> icon"
+ICON_FULL="$ROOT/assets/icon-full.png"
+ICON_PNG="$ROOT/assets/icon.png"
+ICON_DOCK="$ROOT/assets/icon-dock.png"
+if [[ ! -f "$ICON_PNG" || "$ICON_FULL" -nt "$ICON_PNG" || scripts/make-icon.py -nt "$ICON_PNG" ]]; then
+  python3 scripts/make-icon.py "$ICON_PNG" --source "$ICON_FULL"
+fi
+if [[ ! -f "$ICON_DOCK" || "$ICON_PNG" -nt "$ICON_DOCK" ]]; then
+  sips -z 256 256 "$ICON_PNG" --out "$ICON_DOCK" >/dev/null
+fi
+
 echo "==> building release binary"
 cargo build --release
 
-echo "==> icon"
-ICON_PNG="$ROOT/assets/icon.png"
-if [[ ! -f "$ICON_PNG" || scripts/make-icon.py -nt "$ICON_PNG" ]]; then
-  python3 scripts/make-icon.py "$ICON_PNG"
-fi
 ICONSET=$(mktemp -d)/thermic.iconset
 mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
@@ -33,7 +39,55 @@ echo "==> bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/thermic "$APP/Contents/MacOS/thermic"
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/thermic.icns"
+
+if xcrun --find actool >/dev/null 2>&1; then
+  ICON_COMPOSER=$(mktemp -d)/thermic.icon
+  mkdir -p "$ICON_COMPOSER/Assets"
+  cp "$ICON_FULL" "$ICON_COMPOSER/Assets/icon.png"
+  cat >"$ICON_COMPOSER/icon.json" <<'ICONJSON'
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.10980,0.11373,0.12157,1.00000",
+      "srgb:0.07059,0.07451,0.07843,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "icon.png",
+          "name": "icon"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
+  }
+}
+ICONJSON
+  xcrun actool "$ICON_COMPOSER" \
+    --compile "$APP/Contents/Resources" \
+    --app-icon thermic \
+    --enable-on-demand-resources NO \
+    --development-region en \
+    --target-device mac \
+    --platform macosx \
+    --minimum-deployment-target 11.0 \
+    --output-partial-info-plist "$(dirname "$ICON_COMPOSER")/partial.plist" >/dev/null
+else
+  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/thermic.icns"
+fi
 
 cat >"$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,6 +99,7 @@ cat >"$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key>         <string>dev.thermic</string>
   <key>CFBundleExecutable</key>         <string>thermic</string>
   <key>CFBundleIconFile</key>           <string>thermic</string>
+  <key>CFBundleIconName</key>           <string>thermic</string>
   <key>CFBundlePackageType</key>        <string>APPL</string>
   <key>CFBundleShortVersionString</key> <string>${VERSION}</string>
   <key>CFBundleVersion</key>            <string>${VERSION}</string>

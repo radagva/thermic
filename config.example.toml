@@ -78,3 +78,21 @@ height = 80
 [persistence]
 enabled = true
 interval = 30  # seconds between autosaves
+
+# Per-theme UI colors or brand-new custom themes (`[themes.<name>]`).
+# Any key under `[themes.<name>]` appears in `thermic themes` and `Cmd+,`.
+# [themes.nord.colors]
+# accent = "#88c0d0"
+# bar_bg = "default"
+#
+# [themes.my-theme]
+# base = "nord"                   # optional: inherit palette/colors from another theme
+# background = "#101418"
+# foreground = "#e0e6ed"
+# cursor = "#88c0d0"
+# selection_bg = "#2b3a4a"
+# selection_fg = "#ffffff"
+# palette = ["#15191f", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf"]
+# [themes.my-theme.colors]
+# accent = "#61afef"
+# bar_bg = "default"

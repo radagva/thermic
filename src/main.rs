@@ -214,7 +214,8 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Capture { cols, rows, session, send, wait }) => capture(cols, rows, session, send, wait),
         Some(Cmd::Usage { watch, every }) => usage::run(watch, std::time::Duration::from_secs(every.max(10))),
         Some(Cmd::Themes) => {
-            theme::Theme::all_names().into_iter().for_each(|n| println!("{n}"));
+            let cfg = config::Config::load();
+            theme::Theme::all_names_with_config(&cfg).into_iter().for_each(|n| println!("{n}"));
             Ok(())
         }
     }
