@@ -341,9 +341,24 @@ impl Renderer {
     /// Grid size that fits the current surface.
     /// Grid cell under a physical pixel position.
     pub fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
-        let cx = ((x as f32 - self.padding) / self.fonts.cell_w).max(0.0);
-        let cy = ((y as f32 - self.padding - self.pad_top) / self.fonts.cell_h).max(0.0);
+        let (cols, rows) = self.grid_size();
+        let (cw, ch) = self.fit_cell(cols, rows);
+        let cx = ((x as f32 - self.padding) / cw).max(0.0);
+        let cy = ((y as f32 - self.padding - self.pad_top) / ch).max(0.0);
         (cx as u16, cy as u16)
+    }
+
+    /// Cell size stretched by under one cell in total so the grid fills the
+    /// surface exactly (no leftover strip below or right of it). Falls back to
+    /// the font's own size while the grid being drawn isn't the one that fits.
+    fn fit_cell(&self, cols: u16, rows: u16) -> (f32, f32) {
+        let (cw, ch) = (self.fonts.cell_w, self.fonts.cell_h);
+        if (cols, rows) != self.grid_size() {
+            return (cw, ch);
+        }
+        let w = self.config.width as f32 - 2.0 * self.padding;
+        let h = self.config.height as f32 - 2.0 * self.padding - self.pad_top;
+        (w / cols as f32, h / rows as f32)
     }
 
     pub fn cell_height(&self) -> f32 {
@@ -384,9 +399,10 @@ impl Renderer {
         cursor_color: Rgb,
         background: Rgb,
     ) {
-        let (cw, ch) = (self.fonts.cell_w, self.fonts.cell_h);
+        let (cw, ch) = self.fit_cell(cols, rows);
         let pad = self.padding;
         let top = self.padding + self.pad_top;
+        let (win_w, win_h) = (self.config.width as f32, self.config.height as f32);
         self.insts.clear();
         // Backgrounds (merge horizontal runs of equal color).
         for y in 0..rows as usize {
@@ -399,7 +415,14 @@ impl Renderer {
                     x += 1;
                 }
                 if bg != background {
-                    self.rect(pad + start as f32 * cw, top + y as f32 * ch, (x - start) as f32 * cw, ch, bg);
+                    // The window is rarely a whole number of cells, so edge cells
+                    // stretch their background into the leftover pixels and padding
+                    // (e.g. a status line reaches the window edge).
+                    let x0 = if start == 0 { 0.0 } else { pad + start as f32 * cw };
+                    let x1 = if x == row.len() { win_w } else { pad + x as f32 * cw };
+                    let y0 = if y == 0 { self.pad_top } else { top + y as f32 * ch };
+                    let y1 = if y + 1 == rows as usize { win_h } else { top + (y + 1) as f32 * ch };
+                    self.rect(x0, y0, x1 - x0, y1 - y0, bg);
                 }
             }
         }
